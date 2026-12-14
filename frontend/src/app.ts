@@ -20,6 +20,18 @@ export interface ReleaseItem {
   why_it_matters?: string | null;
   platforms?: string[] | null;
   posted_at?: string | null;
+  hype?: number | null;
+  hype_signals?: Partial<Record<HypeSignal, number>> | null;
+  hype_rationale?: string | null;
+}
+
+export type HypeSignal = "fanbase" | "buzz" | "track_record" | "pedigree";
+export type SortMode = "soon" | "recent" | "hype";
+export type ViewMode = "list" | "agenda";
+
+export interface AgendaGroup {
+  label: string;
+  entries: { item: ReleaseItem; day: string }[];
 }
 
 export interface ReleasesResponse {
@@ -93,6 +105,15 @@ const linkActions: Record<LinkKind, string> = {
   article: "Ler artigo",
   catalog: "Ver página",
 };
+
+const hypeSignalLabels: Record<HypeSignal, string> = {
+  fanbase: "Base de fãs",
+  buzz: "Buzz",
+  track_record: "Histórico",
+  pedigree: "Pedigree",
+};
+
+export const DEFAULT_SORT: SortMode = "soon";
 
 const placeholderWindow = /^(desconhecid[oa]|a definir|unknown)$/i;
 const isoDate = /^\d{4}-\d{2}-\d{2}$/;
@@ -183,6 +204,102 @@ export function sortByNearestPremiere(items: readonly ReleaseItem[]): ReleaseIte
   return [...items].sort((a, b) => day(a).localeCompare(day(b)));
 }
 
+export function hypeOf(item: Pick<ReleaseItem, "hype">): number | null {
+  const value = item.hype;
+  return typeof value === "number" && Number.isFinite(value)
+    ? Math.max(0, Math.min(100, Math.round(value)))
+    : null;
+}
+
+export function sortByHype(items: readonly ReleaseItem[]): ReleaseItem[] {
+  return [...items].sort((a, b) => (hypeOf(b) ?? -1) - (hypeOf(a) ?? -1));
+}
+
+export function sortItems(items: readonly ReleaseItem[], mode: string): ReleaseItem[] {
+  if (mode === "soon") return sortByNearestPremiere(items);
+  if (mode === "hype") return sortByHype(items);
+  return [...items];
+}
+
+/** Dia da estreia quando ela e futura e exata; janela vaga ("2027") nao entra na agenda. */
+export function premiereDay(item: ReleaseItem, today: Date): string | null {
+  const day = item.release_date ?? "";
+  if (resolveAvailability(item.availability) !== "upcoming" || !isoDate.test(day)) return null;
+  return day > localIsoDate(today) ? day : null;
+}
+
+export function localIsoDate(date: Date): string {
+  const pad = (n: number): string => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+export function groupAgenda(items: readonly ReleaseItem[], today: Date): AgendaGroup[] {
+  const month = new Intl.DateTimeFormat("pt-BR", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+  const groups = new Map<string, AgendaGroup>();
+  const dated = items
+    .map((item) => ({ item, day: premiereDay(item, today) }))
+    .filter((entry): entry is { item: ReleaseItem; day: string } => entry.day !== null)
+    .sort((a, b) => a.day.localeCompare(b.day));
+  for (const entry of dated) {
+    const key = entry.day.slice(0, 7);
+    let group = groups.get(key);
+    if (!group) {
+      const label = month.format(new Date(`${key}-15T12:00:00Z`));
+      group = { label: label.charAt(0).toLocaleUpperCase("pt-BR") + label.slice(1), entries: [] };
+      groups.set(key, group);
+    }
+    group.entries.push(entry);
+  }
+  return [...groups.values()];
+}
+
+function icsText(value: string): string {
+  return value
+    .replace(/\\/g, "\\\\")
+    .replace(/;/g, "\\;")
+    .replace(/,/g, "\\,")
+    .replace(/\r?\n/g, "\\n");
+}
+
+/** Um evento de dia inteiro, com lembrete na vespera, para "Adicionar ao calendario". */
+export function buildItemIcs(item: ReleaseItem, day: string, now: Date = new Date()): string {
+  const compact = day.replace(/-/g, "");
+  const next = new Date(`${day}T12:00:00Z`);
+  next.setUTCDate(next.getUTCDate() + 1);
+  const end = next.toISOString().slice(0, 10).replace(/-/g, "");
+  const stamp = now.toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
+  const uid = `${(item.id || item.url).replace(/[^A-Za-z0-9._-]/g, "-")}@release-radar`;
+  const lines = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//Release Radar//Agenda de estreias//PT-BR",
+    "BEGIN:VEVENT",
+    `UID:${uid}`,
+    `DTSTAMP:${stamp}`,
+    `DTSTART;VALUE=DATE:${compact}`,
+    `DTEND;VALUE=DATE:${end}`,
+    `SUMMARY:${icsText(`Estreia: ${item.title}`)}`,
+    "TRANSP:TRANSPARENT",
+  ];
+  if (item.summary) lines.push(`DESCRIPTION:${icsText(item.summary)}`);
+  const url = safeUrl(item.url);
+  if (url) lines.push(`URL:${icsText(url)}`);
+  lines.push(
+    "BEGIN:VALARM",
+    "ACTION:DISPLAY",
+    `DESCRIPTION:${icsText(`Amanhã estreia ${item.title}`)}`,
+    "TRIGGER:-P1D",
+    "END:VALARM",
+    "END:VEVENT",
+    "END:VCALENDAR",
+  );
+  return lines.join("\r\n") + "\r\n";
+}
+
 export function filterItems(items: readonly ReleaseItem[], filters: FilterState): ReleaseItem[] {
   const query = normalize(filters.query.trim());
   return items.filter(
@@ -265,6 +382,15 @@ export function makeCard(item: ReleaseItem, doc: Document = document): HTMLEleme
   const channel = doc.createElement("span");
   channel.textContent = item.channel || "Fonte original";
   meta.append(category, dot, channel);
+  const hype = hypeOf(item);
+  if (hype !== null) {
+    const badge = doc.createElement("span");
+    badge.className = "hype";
+    badge.textContent = `🔥 ${hype}`;
+    badge.title = "Hype Score de 0 a 100";
+    badge.setAttribute("aria-label", `Hype ${hype} de 100`);
+    meta.append(badge);
+  }
   if (isFresh(item)) {
     const fresh = doc.createElement("span");
     fresh.className = "fresh";
@@ -306,7 +432,8 @@ export function makeCard(item: ReleaseItem, doc: Document = document): HTMLEleme
   }
   bottom.append(windowLabel, link);
   body.append(meta, title, availability, summary);
-  if (item.summary || item.why_it_matters || item.platforms?.length) {
+  const signals = hypeSignalRows(item, doc);
+  if (item.summary || item.why_it_matters || item.platforms?.length || signals) {
     const details = doc.createElement("details");
     details.className = "card-details";
     const toggle = doc.createElement("summary");
@@ -319,11 +446,106 @@ export function makeCard(item: ReleaseItem, doc: Document = document): HTMLEleme
     if (Array.isArray(item.platforms) && item.platforms.length) {
       details.append(detailParagraph("Onde assistir ou jogar", item.platforms.join(", "), doc));
     }
+    if (signals) details.append(signals);
     body.append(details);
   }
   body.append(bottom);
   article.append(thumb, body);
   return article;
+}
+
+export function hypeSignalRows(item: ReleaseItem, doc: Document = document): HTMLElement | null {
+  const signals = item.hype_signals;
+  const hype = hypeOf(item);
+  if (hype === null || !signals) return null;
+  const section = doc.createElement("div");
+  section.className = "hype-why";
+  const heading = doc.createElement("h4");
+  heading.textContent = `Por que hype ${hype}`;
+  section.append(heading);
+  for (const key of Object.keys(hypeSignalLabels) as HypeSignal[]) {
+    const raw = Number(signals[key] ?? 0);
+    const value = Number.isFinite(raw) ? Math.max(0, Math.min(10, Math.round(raw))) : 0;
+    const row = doc.createElement("div");
+    row.className = "signal";
+    const label = doc.createElement("span");
+    label.textContent = hypeSignalLabels[key];
+    const bar = doc.createElement("span");
+    bar.className = "signal-bar";
+    bar.setAttribute("role", "img");
+    bar.setAttribute("aria-label", `${hypeSignalLabels[key]}: ${value} de 10`);
+    const fill = doc.createElement("span");
+    fill.style.width = `${value * 10}%`;
+    bar.append(fill);
+    const number = doc.createElement("span");
+    number.textContent = String(value);
+    number.setAttribute("aria-hidden", "true");
+    row.append(label, bar, number);
+    section.append(row);
+  }
+  if (item.hype_rationale) {
+    const why = doc.createElement("p");
+    why.textContent = item.hype_rationale;
+    section.append(why);
+  }
+  return section;
+}
+
+export function makeAgenda(
+  groups: readonly AgendaGroup[],
+  doc: Document = document,
+  now: () => Date = () => new Date(),
+): DocumentFragment {
+  const fragment = doc.createDocumentFragment();
+  const weekday = new Intl.DateTimeFormat("pt-BR", { weekday: "short", timeZone: "UTC" });
+  for (const group of groups) {
+    const section = doc.createElement("section");
+    section.className = "agenda-month";
+    const heading = doc.createElement("h2");
+    heading.textContent = group.label;
+    const list = doc.createElement("ul");
+    for (const { item, day } of group.entries) {
+      const row = doc.createElement("li");
+      row.className = "agenda-row";
+      const date = doc.createElement("span");
+      date.className = "agenda-day";
+      const number = doc.createElement("strong");
+      number.textContent = String(Number(day.slice(8, 10)));
+      const name = doc.createElement("small");
+      name.textContent = weekday.format(new Date(`${day}T12:00:00Z`)).replace(".", "");
+      date.append(number, name);
+      const info = doc.createElement("div");
+      info.className = "agenda-info";
+      const title = doc.createElement("h3");
+      title.textContent = item.title;
+      const meta = doc.createElement("p");
+      meta.textContent = [categoryLabel(item.category), item.channel || ""]
+        .filter(Boolean)
+        .join(" · ");
+      info.append(title, meta);
+      const add = doc.createElement("button");
+      add.type = "button";
+      add.className = "refresh-button add-calendar";
+      add.textContent = "+ Calendário";
+      add.setAttribute("aria-label", `Adicionar ${item.title} ao calendário`);
+      add.addEventListener("click", () => {
+        const blob = new Blob([buildItemIcs(item, day, now())], { type: "text/calendar" });
+        const link = doc.createElement("a");
+        link.href = URL.createObjectURL(blob);
+        link.download = `${day}-${normalize(item.title).replace(/[^a-z0-9]+/g, "-")}.ics`;
+        doc.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+        add.textContent = "✓ No calendário";
+      });
+      row.append(date, info, add);
+      list.append(row);
+    }
+    section.append(heading, list);
+    fragment.append(section);
+  }
+  return fragment;
 }
 
 function queryRequired<T extends Element>(doc: ParentNode, selector: string): T {
@@ -352,6 +574,16 @@ export function createApp(doc: Document, options: AppOptions = {}): AppControlle
   const sortSelect = queryRequired<HTMLSelectElement>(doc, "#sort");
   const resetButton = queryRequired<HTMLButtonElement>(doc, "#reset-filters");
   const tabs = Array.from(doc.querySelectorAll<HTMLButtonElement>(".tab"));
+  // Opcionais: a agenda e o status so existem no painel completo.
+  const agenda = doc.querySelector<HTMLDivElement>("#agenda");
+  const viewList = doc.querySelector<HTMLButtonElement>("#view-list");
+  const viewAgenda = doc.querySelector<HTMLButtonElement>("#view-agenda");
+  const subscribe = doc.querySelector<HTMLDivElement>("#subscribe");
+  const subscribeWebcal = doc.querySelector<HTMLAnchorElement>("#subscribe-webcal");
+  const filters = doc.querySelector<HTMLDetailsElement>("#filters");
+  const ops = doc.querySelector<HTMLDetailsElement>("#ops");
+  const opsBody = doc.querySelector<HTMLDivElement>("#ops-body");
+  let view: ViewMode = "list";
 
   let items: ReleaseItem[] = [];
   let selectedKind: TabKind = "all";
@@ -380,7 +612,26 @@ export function createApp(doc: Document, options: AppOptions = {}): AppControlle
 
   function render(): void {
     const visible = filterItems(items, currentFilters());
-    const ordered = sortSelect.value === "soon" ? sortByNearestPremiere(visible) : visible;
+    const ordered = sortItems(visible, sortSelect.value);
+    const showAgenda = view === "agenda" && agenda !== null;
+    cards.hidden = showAgenda;
+    if (agenda) {
+      agenda.hidden = !showAgenda;
+      if (showAgenda) {
+        const groups = groupAgenda(visible, now());
+        agenda.replaceChildren(
+          groups.length
+            ? makeAgenda(groups, doc, now)
+            : Object.assign(doc.createElement("p"), {
+                className: "agenda-empty",
+                textContent: "Nenhuma estreia com data marcada para esses filtros.",
+              }),
+        );
+      }
+    }
+    if (subscribe) subscribe.hidden = !showAgenda;
+    viewList?.setAttribute("aria-pressed", String(!showAgenda));
+    viewAgenda?.setAttribute("aria-pressed", String(showAgenda));
     const orderedCards = ordered.map((item, index) => {
       const key = getItemKey(item, index);
       let card = cardCache.get(key);
@@ -442,7 +693,7 @@ export function createApp(doc: Document, options: AppOptions = {}): AppControlle
     selectedKind = "all";
     categorySelect.value = "all";
     availabilitySelect.value = "all";
-    sortSelect.value = "recent";
+    sortSelect.value = DEFAULT_SORT;
     search.value = "";
     render();
     count.tabIndex = -1;
@@ -470,6 +721,26 @@ export function createApp(doc: Document, options: AppOptions = {}): AppControlle
   resetButton.addEventListener("click", resetFilters);
   refresh.addEventListener("click", loadItems);
   retry.addEventListener("click", loadItems);
+  viewList?.addEventListener("click", () => {
+    view = "list";
+    render();
+  });
+  viewAgenda?.addEventListener("click", () => {
+    view = "agenda";
+    render();
+  });
+  if (subscribeWebcal && doc.location?.host) {
+    subscribeWebcal.href = `webcal://${doc.location.host}/api/calendar.ics`;
+  }
+  // No desktop os filtros cabem abertos; no celular ficam recolhidos para a lista
+  // aparecer na primeira tela.
+  const view0 = doc.defaultView;
+  if (filters && view0?.matchMedia?.("(min-width: 861px)").matches) filters.open = true;
+  if (ops && opsBody) {
+    ops.addEventListener("toggle", () => {
+      if (ops.open) void loadOps(opsBody, fetchImpl, doc);
+    });
+  }
 
   return {
     loadItems,
@@ -477,6 +748,163 @@ export function createApp(doc: Document, options: AppOptions = {}): AppControlle
     resetFilters,
     getState: () => ({ items: [...items], selectedKind, ...loadState() }),
   };
+}
+
+export interface SourceHealth {
+  source: string;
+  history: { finished_at: string | null; ok: boolean; found: number }[];
+  consecutive_failures: number;
+  last_found: number;
+}
+
+export interface RunsResponse {
+  runs: { finished_at: string | null; dry_run: boolean; stats: Record<string, unknown> }[];
+  sources: SourceHealth[];
+}
+
+export interface DeliveryItem {
+  id: string;
+  title: string;
+  attempts: number;
+  error: string;
+}
+
+export function runSummary(stats: Record<string, unknown>): string {
+  const n = (key: string): number => Number(stats[key] ?? 0) || 0;
+  if (stats.aborted) return `Interrompida (${String(stats.aborted)})`;
+  const parts = [`${n("posted")} publicados`, `${n("analyzed")} analisados`];
+  if (n("failed")) parts.push(`${n("failed")} falhas`);
+  if (n("delivery_pending")) parts.push(`${n("delivery_pending")} na fila`);
+  return parts.join(" · ");
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(
+  doc: Document,
+  tag: K,
+  text?: string,
+  className?: string,
+): HTMLElementTagNameMap[K] {
+  const node = doc.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+export function renderOps(
+  target: HTMLElement,
+  runs: RunsResponse,
+  deliveries: DeliveryItem[],
+  doc: Document,
+  onRetry: () => void,
+): void {
+  const parts: HTMLElement[] = [];
+  const last = runs.runs[0];
+  parts.push(
+    el(
+      doc,
+      "p",
+      last
+        ? `Última rodada${last.dry_run ? " (teste)" : ""}: ${runSummary(last.stats)}`
+        : "Nenhuma rodada registrada ainda.",
+      "ops-note",
+    ),
+  );
+  if (runs.sources.length) {
+    const table = el(doc, "table", undefined, "ops-table");
+    const head = el(doc, "tr");
+    for (const label of ["Fonte", "Últimas rodadas", "Itens na última"]) {
+      head.append(el(doc, "th", label));
+    }
+    table.append(el(doc, "thead"));
+    table.tHead?.append(head);
+    const body = el(doc, "tbody");
+    for (const source of runs.sources) {
+      const row = el(doc, "tr");
+      const name = el(doc, "td");
+      const state = source.consecutive_failures ? "err" : "ok";
+      name.append(el(doc, "span", "", `dot-state ${state}`), doc.createTextNode(source.source));
+      const spark = el(doc, "td");
+      const bars = el(doc, "span", undefined, "spark");
+      bars.setAttribute("role", "img");
+      const failed = source.history.filter((h) => !h.ok).length;
+      bars.setAttribute(
+        "aria-label",
+        `${source.history.length - failed} de ${source.history.length} rodadas sem erro` +
+          (source.consecutive_failures
+            ? `; falhando há ${source.consecutive_failures} seguidas`
+            : ""),
+      );
+      for (const entry of source.history) bars.append(el(doc, "i", "", entry.ok ? "" : "x"));
+      spark.append(bars);
+      row.append(name, spark, el(doc, "td", String(source.last_found)));
+      body.append(row);
+    }
+    table.append(body);
+    parts.push(table);
+  }
+  const queue = el(doc, "div", undefined, "ops-queue");
+  queue.append(el(doc, "h3", `Fila de entrega (${deliveries.length})`));
+  if (deliveries.length) {
+    const list = el(doc, "ul");
+    for (const item of deliveries) {
+      list.append(
+        el(
+          doc,
+          "li",
+          `${item.title} · ${item.attempts} tentativa${item.attempts === 1 ? "" : "s"} · ${item.error}`,
+        ),
+      );
+    }
+    const retry = el(doc, "button", "Reenviar agora", "refresh-button");
+    retry.type = "button";
+    retry.addEventListener("click", onRetry);
+    queue.append(list, retry);
+  } else {
+    queue.append(el(doc, "p", "Nada esperando: todo anúncio aprovado chegou ao Telegram.", "ops-note"));
+  }
+  parts.push(queue);
+  target.replaceChildren(...parts);
+}
+
+async function loadOps(target: HTMLElement, fetchImpl: FetchLike, doc: Document): Promise<void> {
+  target.replaceChildren(el(doc, "p", "Carregando status…", "ops-note"));
+  try {
+    const [runsResponse, deliveriesResponse] = await Promise.all([
+      fetchImpl("/api/runs"),
+      fetchImpl("/api/deliveries"),
+    ]);
+    if ([runsResponse.status, deliveriesResponse.status].some((s) => s === 401 || s === 403)) {
+      target.replaceChildren(
+        el(
+          doc,
+          "p",
+          "O status fica disponível no painel local ou no app desktop com o token do radar.",
+          "ops-note",
+        ),
+      );
+      return;
+    }
+    if (!runsResponse.ok || !deliveriesResponse.ok) throw new Error("Falha na API");
+    const runs = (await runsResponse.json()) as RunsResponse;
+    const deliveries = ((await deliveriesResponse.json()) as { items: DeliveryItem[] }).items;
+    renderOps(target, runs, deliveries, doc, () => {
+      void (async () => {
+        const response = await fetchImpl("/api/deliveries/retry", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        });
+        if (!response.ok) {
+          const data = (await response.json().catch(() => ({}))) as { error?: string };
+          target.append(el(doc, "p", data.error ?? "Não foi possível reenviar.", "ops-note"));
+          return;
+        }
+        await loadOps(target, fetchImpl, doc);
+      })();
+    });
+  } catch {
+    target.replaceChildren(el(doc, "p", "Não foi possível carregar o status.", "ops-note"));
+  }
 }
 
 if (typeof document !== "undefined" && document.querySelector("#cards") !== null) {

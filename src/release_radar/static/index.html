@@ -15,41 +15,16 @@
           >RADAR</span
         ></a
       >
-      <span class="topbar-note">Seu guia para o que vem aí</span>
+      <span class="topbar-note">Filmes, séries, jogos e animes que ainda vão estrear</span>
     </header>
     <main>
-      <section class="intro" aria-labelledby="page-title">
-        <div class="intro-copy">
-          <p class="eyebrow">CULTURA POP / EM FOCO</p>
-          <h1 id="page-title">
-            As próximas histórias<br /><em>começam aqui.</em>
-          </h1>
-          <p class="lead">
-            Trailers, notícias e páginas oficiais de filmes, séries, jogos e
-            animes. Descubra o que vem aí e guarde os links para acompanhar.
-          </p>
-        </div>
-        <div class="radar-art" aria-hidden="true">
-          <div class="radar-ring r1"></div>
-          <div class="radar-ring r2"></div>
-          <div class="radar-ring r3"></div>
-          <span class="radar-center"></span><span class="radar-sweep"></span>
-        </div>
-      </section>
-      <section class="browse" aria-label="Explorar lançamentos">
+      <section class="browse" aria-labelledby="page-title">
         <div class="section-head">
-          <div>
-            <p class="eyebrow">DESCUBRA</p>
-            <h2>Descobertas do radar</h2>
-          </div>
+          <h1 id="page-title">Próximas estreias</h1>
           <p id="result-count" class="result-count" aria-live="polite" aria-atomic="true">
             Carregando…
           </p>
         </div>
-        <p class="browse-description">
-          Os links publicados pelo bot ficam salvos aqui. Veja o que ainda vai
-          estrear ou consulte os anteriores.
-        </p>
         <div class="controls">
           <div class="tabs" role="group" aria-label="Tipo de link">
             <button
@@ -91,57 +66,86 @@
               autocomplete="off"
           /></label>
         </div>
-        <div class="filter-row">
-          <label class="category-filter"
-            >Categoria
-            <select id="category">
-              <option value="all">Todas</option>
-              <option value="movies">Filmes</option>
-              <option value="series">Séries</option>
-              <option value="games">Jogos</option>
-              <option value="anime">Animes</option>
-            </select></label
-          >
-          <label class="category-filter"
-            >Disponibilidade<select id="availability">
-              <option value="all">Todas</option>
-              <option value="upcoming">Vai estrear</option>
-              <option value="released">Já disponível</option>
-              <option value="unconfirmed">A confirmar</option>
-            </select></label
-          >
-          <label class="category-filter"
-            >Ordenar<select id="sort">
-              <option value="recent">Mais recentes</option>
-              <option value="soon">Estreia mais próxima</option>
-            </select></label
-          >
-          <button id="reset-filters" class="text-button" type="button">
-            Limpar filtros
-          </button>
-          <div class="refresh-controls">
-            <span id="updated-at" class="updated-at"></span
-            ><button id="refresh" class="refresh-button" type="button">
-              Atualizar
+        <details id="filters" class="filters">
+          <summary>Filtros e ordenação</summary>
+          <div class="filter-row">
+            <label class="category-filter"
+              >Categoria
+              <select id="category">
+                <option value="all">Todas</option>
+                <option value="movies">Filmes</option>
+                <option value="series">Séries</option>
+                <option value="games">Jogos</option>
+                <option value="anime">Animes</option>
+              </select></label
+            >
+            <label class="category-filter"
+              >Disponibilidade<select id="availability">
+                <option value="all">Todas</option>
+                <option value="upcoming">Vai estrear</option>
+                <option value="released">Já disponível</option>
+                <option value="unconfirmed">A confirmar</option>
+              </select></label
+            >
+            <label class="category-filter"
+              >Ordenar<select id="sort">
+                <option value="soon">Estreia mais próxima</option>
+                <option value="recent">Mais recentes</option>
+                <option value="hype">Mais hype</option>
+              </select></label
+            >
+            <button id="reset-filters" class="text-button" type="button">
+              Limpar filtros
+            </button>
+            <div class="refresh-controls">
+              <span id="updated-at" class="updated-at"></span
+              ><button id="refresh" class="refresh-button" type="button">
+                Atualizar
+              </button>
+            </div>
+          </div>
+        </details>
+        <div class="view-bar">
+          <div class="views" role="group" aria-label="Visualização">
+            <button type="button" class="view" id="view-list" aria-pressed="true">
+              Lista
+            </button>
+            <button type="button" class="view" id="view-agenda" aria-pressed="false">
+              Agenda
             </button>
           </div>
+          <div id="subscribe" class="subscribe" hidden>
+            <a id="subscribe-webcal" class="subscribe-link" href="/api/calendar.ics"
+              >Assinar agenda</a
+            ><a class="text-button" href="/api/calendar.ics" download="release-radar.ics"
+              >Baixar .ics</a
+            >
+          </div>
         </div>
-        <p class="source-guide">
-          YouTube: trailers, teasers e anúncios, um por obra (clipes e cenas
-          ficam de fora) · Artigos: notícias · Páginas oficiais: Steam, Kitsu, AniList, MyAnimeList, TVmaze e Wikidata
-        </p>
         <div id="status" class="status" role="status">
           <p id="status-text">Buscando novidades…</p>
           <button id="retry" class="refresh-button" type="button" hidden>
             Tentar novamente
           </button>
         </div>
+        <h2 class="sr-only">Lançamentos</h2>
         <div id="cards" class="cards"></div>
+        <div id="agenda" class="agenda" hidden></div>
       </section>
+      <details id="ops" class="ops">
+        <summary>Status do radar</summary>
+        <div id="ops-body" class="ops-body">
+          <p class="ops-note">Abra para ver as últimas rodadas, as fontes e a fila de entrega.</p>
+        </div>
+      </details>
     </main>
     <footer>
       <span>RELEASE RADAR</span
-      ><span>Links mais recentes publicados pelo radar</span>
+      ><span class="source-guide"
+        >YouTube: trailers, teasers e anúncios, um por obra (clipes e cenas ficam de fora) ·
+        Artigos: notícias · Páginas oficiais: Steam, Kitsu, AniList, MyAnimeList, TVmaze e
+        Wikidata</span
+      >
     </footer>
   </body>
 </html>
