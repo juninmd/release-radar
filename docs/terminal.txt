@@ -9,6 +9,9 @@ positional arguments:
 options:
   -h, --help  show this help message and exit
 
+códigos de saída do run: 0 sucesso; 1 rodada concluída com falhas ou
+interrompida; 2 erro de configuração ou banco
+
 $ uv run release-radar run --help
 usage: release-radar run [-h] [--limit LIMIT] [--dry-run] [--verbose] [--json]
 
@@ -18,6 +21,9 @@ options:
   --dry-run      Testa sem gravar itens ou publicar
   --verbose      Exibe logs detalhados
   --json         Exibe o resultado em JSON para automação
+
+códigos de saída do run: 0 sucesso; 1 rodada concluída com falhas ou
+interrompida; 2 erro de configuração ou banco
 
 $ uv run release-radar web --help
 usage: release-radar web [-h] [--host HOST] [--port PORT] [--verbose]
