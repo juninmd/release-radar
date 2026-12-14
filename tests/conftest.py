@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ipaddress
 import os
 import socket
 import uuid
@@ -16,16 +17,29 @@ PUBLIC_TEST_IP = "93.184.216.34"
 
 @pytest.fixture(autouse=True)
 def offline_public_dns(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Testes nao resolvem DNS de verdade; todo nome vira um IP publico de exemplo.
+    """Testes nao resolvem DNS de verdade; nomes ficticios viram um IP publico de exemplo.
 
     A barreira de SSRF bloqueia quando o DNS falha, entao sem isto qualquer teste com
-    host ficticio (example.test) seria recusado. Testes de net_guard sobrescrevem.
+    host ficticio (example.test) seria recusado. IPs literais e localhost seguem reais,
+    porque os testes da API conectam no servidor local. Testes de net_guard sobrescrevem.
     """
+    real_getaddrinfo = socket.getaddrinfo
 
-    def fake_getaddrinfo(host: str, *_args: object, **_kwargs: object) -> list[tuple]:
+    def fake_getaddrinfo(host: object, *args: object, **kwargs: object) -> list:
+        name = str(host or "").strip("[]").lower()
+        if name in {"localhost", ""} or _is_ip(name):
+            return real_getaddrinfo(host, *args, **kwargs)  # type: ignore[arg-type]
         return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (PUBLIC_TEST_IP, 0))]
 
-    monkeypatch.setattr("release_radar.net_guard.socket.getaddrinfo", fake_getaddrinfo)
+    monkeypatch.setattr(socket, "getaddrinfo", fake_getaddrinfo)
+
+
+def _is_ip(value: str) -> bool:
+    try:
+        ipaddress.ip_address(value)
+    except ValueError:
+        return False
+    return True
 
 
 @pytest.fixture
