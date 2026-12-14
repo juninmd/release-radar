@@ -12,16 +12,26 @@ from rich.table import Table
 from .config import get_settings
 from .db import init_db
 from .logging_setup import configure_logging
-from .pipeline import run_sync
+from .pipeline import RunStats, run_sync
+
+DB_ERROR_MESSAGE = "Não foi possível conectar ao PostgreSQL. Confira POSTGRES_* no .env.\n"
+EXIT_CODES_HELP = (
+    "códigos de saída do run: 0 sucesso; 1 rodada concluída com falhas ou interrompida; "
+    "2 erro de configuração ou banco"
+)
 
 
 def main() -> None:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8")
-    parser = argparse.ArgumentParser(prog="release-radar")
+    parser = argparse.ArgumentParser(prog="release-radar", epilog=EXIT_CODES_HELP)
     sub = parser.add_subparsers(dest="command")
-    run = sub.add_parser("run", help="Busca, analisa e publica anúncios de estreias futuras")
+    run = sub.add_parser(
+        "run",
+        help="Busca, analisa e publica anúncios de estreias futuras",
+        epilog=EXIT_CODES_HELP,
+    )
     run.add_argument("--limit", type=positive_int, default=None, help="Máximo de itens analisados")
     run.add_argument("--dry-run", action="store_true", help="Testa sem gravar itens ou publicar")
     run.add_argument("--verbose", action="store_true", help="Exibe logs detalhados")
@@ -45,7 +55,7 @@ def main() -> None:
         try:
             init_db(dsn)
         except psycopg2.Error:
-            parser.exit(1, "Não foi possível conectar ao PostgreSQL. Confira POSTGRES_* no .env.\n")
+            parser.exit(1, DB_ERROR_MESSAGE)
         serve(dsn, args.host, args.port)
         return
 
@@ -55,11 +65,26 @@ def main() -> None:
 
     settings = get_settings()
     configure_logging(verbose=args.verbose, json_logs=settings.json_logs)
-    stats = run_sync(settings, limit=args.limit, dry_run=args.dry_run)
+    try:
+        stats = run_sync(settings, limit=args.limit, dry_run=args.dry_run)
+    except psycopg2.Error:
+        parser.exit(2, DB_ERROR_MESSAGE)
     if args.json:
         print(json.dumps(asdict(stats), ensure_ascii=False))
-        return
-    table = Table(title="Resultado da busca" + (" · teste a seco" if args.dry_run else ""))
+    else:
+        print_table(stats, args.dry_run)
+    code = run_exit_code(stats)
+    if code:
+        sys.exit(code)
+
+
+def run_exit_code(stats: RunStats) -> int:
+    """1 quando a rodada terminou com falhas ou foi interrompida, para o agendador alertar."""
+    return 1 if stats.failed or stats.aborted or stats.delivery_failed else 0
+
+
+def print_table(stats: RunStats, dry_run: bool) -> None:
+    table = Table(title="Resultado da busca" + (" · teste a seco" if dry_run else ""))
     table.add_column("Resultado")
     table.add_column("Quantidade", justify="right")
     labels = {
