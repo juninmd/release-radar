@@ -4,22 +4,27 @@ import asyncio
 import logging
 import time
 from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 
 import psycopg2
 
-from .analyzer import analyze_release
+from .analyzer import analysis_from_json, analyze_release
 from .config import Settings
 from .db import (
+    claim_delivery,
     ensure_connection,
     get_connection,
     get_item,
     init_db,
     mark_failed,
+    mark_pending_delivery,
     mark_posted,
     mark_skipped,
+    pending_deliveries,
     reserve_candidate,
     save_analysis,
+    save_run,
 )
 from .dedupe import analysis_keys, candidate_keys, merge_keys, work_already_posted
 from .fingerprint import content_hash
@@ -38,6 +43,9 @@ from .youtube import download_audio, enrich_candidate, get_channel_candidates
 logger = logging.getLogger(__name__)
 
 YOUTUBE_SOURCE = "youtube"
+# Depois disso o item sai da fila como 'failed', para nao insistir para sempre.
+MAX_DELIVERY_ATTEMPTS = 5
+DELIVERY_BATCH = 20
 
 
 @dataclass
@@ -53,6 +61,13 @@ class RunStats:
     skipped_clip: int = 0
     skipped_duplicate: int = 0
     failed: int = 0
+    # Fila de entrega: aprovados que nao chegaram ao Telegram nesta rodada, tentativas
+    # reais que falharam, pendentes de rodadas anteriores entregues agora e os que
+    # perderam a validade (a estreia chegou antes da entrega).
+    delivery_pending: int = 0
+    delivery_failed: int = 0
+    redelivered: int = 0
+    delivery_expired: int = 0
     # Observabilidade: onde a rodada gastou tempo e qual fonte esta falhando.
     candidates_by_source: dict[str, int] = field(default_factory=dict)
     source_errors: dict[str, int] = field(default_factory=dict)
@@ -66,7 +81,15 @@ class RunStats:
         self.source_errors[source] = self.source_errors.get(source, 0) + 1
 
 
-__all__ = ["RunStats", "configure_logging", "discover", "run_pipeline", "run_sync"]
+__all__ = [
+    "RunStats",
+    "configure_logging",
+    "deliver_pending",
+    "retry_deliveries_sync",
+    "discover",
+    "run_pipeline",
+    "run_sync",
+]
 
 
 async def run_pipeline(
@@ -86,11 +109,18 @@ async def run_pipeline(
     publisher = TelegramPublisher(settings.telegram_bot_token, settings.telegram_chat_id)
     stats = RunStats()
     started = time.monotonic()
+    started_at = datetime.now(UTC).replace(tzinfo=None)
     max_items = limit or settings.max_items_per_run
     # Servicos externos fora do ar: depois de falhas seguidas, para de gastar timeout por item.
     llm_breaker = CircuitBreaker("llm", threshold=3, cooldown=300.0)
     whisper_breaker = CircuitBreaker("transcription", threshold=3, cooldown=300.0)
     try:
+        if not dry_run:
+            try:
+                await deliver_pending(conn, publisher, stats)
+            except psycopg2.Error:
+                logger.exception("Could not retry pending deliveries; continuing the run")
+                conn = ensure_connection(conn, target)
         candidates = discover(settings, stats)
         stats.discovered = len(candidates)
         for candidate in candidates:
@@ -184,6 +214,8 @@ async def run_pipeline(
                 if await publisher.publish(enriched, analysis):
                     mark_posted(conn, enriched.external_id)
                     stats.posted += 1
+                else:
+                    queue_delivery(conn, publisher, enriched.external_id, stats)
             except Exception as exc:
                 stats.failed += 1
                 logger.exception("Failed processing %s", enriched.external_id)
@@ -199,11 +231,102 @@ async def run_pipeline(
                         )
                         conn = ensure_connection(conn, target)
     finally:
-        conn.close()
         stats.duration_seconds = round(time.monotonic() - started, 2)
         stats.llm_seconds = round(stats.llm_seconds, 2)
+        record_run(conn, target, started_at, dry_run, stats)
         logger.info("Run finished", extra={"event": "run_summary", **asdict(stats)})
     return stats
+
+
+def record_run(
+    conn: psycopg2.extensions.connection,
+    dsn: str,
+    started_at: datetime,
+    dry_run: bool,
+    stats: RunStats,
+) -> None:
+    """Guarda a rodada para a tela de status; falhar aqui nao derruba o resultado."""
+    try:
+        conn = ensure_connection(conn, dsn)
+        save_run(conn, started_at, dry_run, asdict(stats))
+    except psycopg2.Error:
+        logger.exception("Could not record the run history")
+    finally:
+        conn.close()
+
+
+def publisher_configured(publisher: TelegramPublisher) -> bool:
+    return bool(getattr(publisher, "configured", True))
+
+
+def queue_delivery(
+    conn: psycopg2.extensions.connection,
+    publisher: TelegramPublisher,
+    external_id: str,
+    stats: RunStats,
+) -> int:
+    """Item aprovado que nao chegou ao Telegram vai para a fila, em vez de sumir."""
+    attempted = publisher_configured(publisher)
+    reason = str(getattr(publisher, "last_error", "") or "Falha ao publicar")
+    attempts = mark_pending_delivery(conn, external_id, reason, attempted)
+    stats.delivery_pending += 1
+    if attempted:
+        stats.delivery_failed += 1
+    return attempts
+
+
+def candidate_from_row(row: dict) -> ReleaseCandidate:
+    return ReleaseCandidate(
+        external_id=row["external_id"],
+        title=row["title"],
+        url=row["url"],
+        channel=row["channel"],
+        category=row["category"],
+        duration=int(row.get("duration") or 0),
+        upload_date=row.get("upload_date"),
+        thumbnail=row.get("thumbnail"),
+        description=row.get("description") or "",
+        source=row.get("source") or YOUTUBE_SOURCE,
+    )
+
+
+async def deliver_pending(
+    conn: psycopg2.extensions.connection,
+    publisher: TelegramPublisher,
+    stats: RunStats,
+    limit: int = DELIVERY_BATCH,
+) -> None:
+    """Reenvia a fila de entrega antes de buscar novidades.
+
+    Sem Telegram configurado nao ha o que tentar; os itens esperam na fila. Um item
+    cuja estreia ja chegou sai da fila: anunciar algo que ja estreou fere o release gate.
+    """
+    if not publisher_configured(publisher):
+        return
+    for row in pending_deliveries(conn, limit):
+        candidate = candidate_from_row(row)
+        if not claim_delivery(conn, candidate.external_id):
+            continue
+        stored = row["analysis"] if isinstance(row["analysis"], dict) else {}
+        analysis = analysis_from_json(candidate, stored)
+        if not confirmed_upcoming(analysis):
+            mark_skipped(conn, candidate.external_id, "Estreia chegou antes da entrega")
+            stats.delivery_expired += 1
+            continue
+        if await publisher.publish(candidate, analysis):
+            mark_posted(conn, candidate.external_id)
+            stats.posted += 1
+            stats.redelivered += 1
+            continue
+        reason = str(getattr(publisher, "last_error", "") or "Falha ao publicar")
+        attempts = mark_pending_delivery(conn, candidate.external_id, reason, attempted=True)
+        stats.delivery_failed += 1
+        if attempts >= MAX_DELIVERY_ATTEMPTS:
+            mark_failed(
+                conn,
+                candidate.external_id,
+                f"Entrega falhou {attempts} vezes: {reason}",
+            )
 
 
 def skip(
@@ -290,6 +413,30 @@ def maybe_transcribe(
     if stats:
         stats.transcribed += 1
     return transcript
+
+
+def retry_deliveries_sync(settings: Settings, dsn: str | None = None) -> RunStats:
+    """Reenvio pedido pelo painel, fora de uma rodada."""
+    target = dsn or settings.postgres_dsn
+    conn = get_connection(target)
+    try:
+        try:
+            settings = effective_settings(settings, read_overrides(conn))
+        except Exception:
+            logger.exception("Failed to load settings overrides; using environment values")
+            conn.rollback()
+        publisher = TelegramPublisher(settings.telegram_bot_token, settings.telegram_chat_id)
+        stats = RunStats()
+        if not publisher.configured:
+            raise TelegramNotConfiguredError
+        asyncio.run(deliver_pending(conn, publisher, stats))
+        return stats
+    finally:
+        conn.close()
+
+
+class TelegramNotConfiguredError(RuntimeError):
+    """Sem TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID nao ha para onde reenviar."""
 
 
 def run_sync(

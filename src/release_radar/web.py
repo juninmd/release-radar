@@ -10,15 +10,20 @@ from datetime import UTC, date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from psycopg2.extras import RealDictCursor
 
+from .analyzer import analysis_from_json
 from .config import Settings, get_settings
-from .db import get_connection
+from .db import get_connection, pending_deliveries, recent_runs
 from .dedupe import row_work_keys
+from .hype import hype_score
+from .ics import build_calendar
 from .jobs import RunJob
 from .links import link_kind
+from .models import ReleaseCandidate
+from .pipeline import TelegramNotConfiguredError, retry_deliveries_sync
 from .release_policy import release_state
 from .settings_store import (
     coerce,
@@ -44,7 +49,16 @@ ROUTES: dict[str, set[str]] = {
     "/api/releases": {"GET"},
     "/api/run": {"GET", "POST"},
     "/api/settings": {"GET", "PUT"},
+    "/api/runs": {"GET"},
+    "/api/deliveries": {"GET"},
+    "/api/deliveries/retry": {"POST"},
+    "/api/calendar.ics": {"GET"},
 }
+# Rotas de gerencia: exigem token (ou escrita anonima local) e Host confiavel.
+PRIVATE_ROUTES = {"/api/settings", "/api/run", "/api/runs", "/api/deliveries"}
+CATEGORIES = {"movies", "series", "games", "anime"}
+# Quantas rodadas a tela de status usa para o historico por fonte.
+STATUS_WINDOW = 10
 logger = logging.getLogger(__name__)
 # Ocultar clipes e repetidos exige ler alem de `limit`; le em lotes ate completar a lista.
 BATCH_SIZE = 240
@@ -103,6 +117,33 @@ def fetch_batch(db: Database, cursor: tuple[object, int] | None) -> list[dict]:
         return cur.fetchall()
 
 
+def hype_fields(row: dict, analysis: dict) -> dict[str, Any]:
+    """O mesmo Hype Score do Telegram, recalculado na leitura (a proximidade muda a nota)."""
+    candidate = ReleaseCandidate(
+        external_id=str(row.get("external_id") or ""),
+        title=str(row.get("title") or ""),
+        url=str(row.get("url") or ""),
+        channel=str(row.get("channel") or ""),
+        category=str(row.get("category") or ""),
+        duration=0,
+        upload_date=None,
+        thumbnail=None,
+        source=str(row.get("source") or "youtube"),
+    )
+    parsed = analysis_from_json(candidate, analysis)
+    signals = parsed.hype
+    return {
+        "hype": hype_score(parsed),
+        "hype_signals": {
+            "fanbase": signals.fanbase,
+            "buzz": signals.buzz,
+            "track_record": signals.track_record,
+            "pedigree": signals.pedigree,
+        },
+        "hype_rationale": signals.rationale,
+    }
+
+
 def to_item(row: dict, seen_works: set[str]) -> dict | None:
     analysis = row["analysis"] if isinstance(row["analysis"], dict) else {}
     kind = link_kind(row["url"], row["source"])
@@ -110,6 +151,7 @@ def to_item(row: dict, seen_works: set[str]) -> dict | None:
     if content_type == "clip" or not_new_work(row, seen_works):
         return None
     return {
+        **hype_fields(row, analysis),
         "id": row["external_id"],
         "source": row["source"],
         "kind": kind,
@@ -163,6 +205,80 @@ def not_new_work(row: dict, seen_works: set[str]) -> bool:
         return True
     seen_works.update(keys)
     return False
+
+
+def run_history(dsn: str, limit: int = 30) -> dict[str, Any]:
+    conn = get_connection(dsn)
+    try:
+        rows = recent_runs(conn, limit)
+    finally:
+        conn.close()
+    runs = [
+        {
+            "id": row["id"],
+            "started_at": posted_at_utc(row["started_at"]),
+            "finished_at": posted_at_utc(row["finished_at"]),
+            "dry_run": bool(row["dry_run"]),
+            "stats": row["stats"] if isinstance(row["stats"], dict) else {},
+        }
+        for row in rows
+    ]
+    return {"runs": runs, "sources": source_health(runs)}
+
+
+def source_health(runs: list[dict]) -> list[dict[str, Any]]:
+    """Historico por fonte nas ultimas rodadas reais, da mais antiga para a mais nova."""
+    real = [run for run in runs if not run["dry_run"]][:STATUS_WINDOW][::-1]
+    names: set[str] = set()
+    for run in real:
+        names.update(run["stats"].get("candidates_by_source") or {})
+        names.update(run["stats"].get("source_errors") or {})
+    health = []
+    for name in sorted(names):
+        history = []
+        for run in real:
+            errors = int((run["stats"].get("source_errors") or {}).get(name, 0))
+            found = int((run["stats"].get("candidates_by_source") or {}).get(name, 0))
+            history.append({"finished_at": run["finished_at"], "ok": errors == 0, "found": found})
+        streak = 0
+        for entry in reversed(history):
+            if entry["ok"]:
+                break
+            streak += 1
+        last_error = next((e["finished_at"] for e in reversed(history) if not e["ok"]), None)
+        health.append(
+            {
+                "source": name,
+                "history": history,
+                "consecutive_failures": streak,
+                "last_error_at": last_error,
+                "last_found": history[-1]["found"] if history else 0,
+            }
+        )
+    return health
+
+
+def delivery_queue(dsn: str) -> list[dict[str, Any]]:
+    conn = get_connection(dsn)
+    try:
+        rows = pending_deliveries(conn, limit=100)
+    finally:
+        conn.close()
+    items = []
+    for row in rows:
+        analysis = row["analysis"] if isinstance(row["analysis"], dict) else {}
+        items.append(
+            {
+                "id": row["external_id"],
+                "title": analysis.get("title") or row["title"],
+                "url": row["url"],
+                "category": row["category"],
+                "attempts": row["delivery_attempts"],
+                "error": row["delivery_error"],
+                "updated_at": posted_at_utc(row["updated_at"]),
+            }
+        )
+    return items
 
 
 def load_overrides(dsn: str) -> dict[str, Any]:
@@ -249,10 +365,11 @@ def create_server(
             self._dispatch("OPTIONS")
 
         def _dispatch(self, method: str) -> None:
-            path = urlsplit(self.path).path
+            parts = urlsplit(self.path)
+            path = parts.path
             self.extra_headers: dict[str, str] = {}
             try:
-                if method in {"PUT", "POST"} or path in {"/api/settings", "/api/run"}:
+                if method in {"PUT", "POST"} or path in PRIVATE_ROUTES:
                     self._require_trusted_host()
                 if method in {"POST", "PUT"}:
                     wait = write_limiter.acquire(self.client_address[0])
@@ -272,6 +389,17 @@ def create_server(
                     elif path == "/api/run":
                         self._require_token()
                         self._start_run() if method == "POST" else self._json(200, job.snapshot())
+                    elif path == "/api/calendar.ics":
+                        self._calendar(parse_qs(parts.query).get("category", [""])[0])
+                    elif path == "/api/runs":
+                        self._require_token()
+                        self._json(200, run_history(dsn))
+                    elif path == "/api/deliveries":
+                        self._require_token()
+                        self._json(200, {"items": delivery_queue(dsn)})
+                    elif path == "/api/deliveries/retry":
+                        self._require_token()
+                        self._retry_deliveries()
                     else:
                         self._require_token()
                         self._update_settings() if method == "PUT" else self._json(
@@ -305,6 +433,38 @@ def create_server(
             except Exception:
                 logger.exception("Failed to load releases")
                 raise ApiError(503, "Nao foi possivel carregar os lancamentos.") from None
+
+        def _calendar(self, category: str) -> None:
+            if category and category not in CATEGORIES:
+                raise ApiError(400, "Categoria invalida.")
+            items = self._releases()
+            if category:
+                items = [item for item in items if item.get("category") == category]
+            body = build_calendar(items, today=date.today()).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/calendar; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Content-Disposition", 'inline; filename="release-radar.ics"')
+            self._finish_headers(body, csp=True)
+
+        def _retry_deliveries(self) -> None:
+            self._require_json_content_type()
+            if job.snapshot()["running"]:
+                raise ApiError(409, "Ha uma rodada em andamento; ela ja reenvia a fila.")
+            run_settings = effective_settings(base_settings, load_overrides(dsn))
+            try:
+                stats = retry_deliveries_sync(run_settings, dsn)
+            except TelegramNotConfiguredError:
+                raise ApiError(409, "Configure o Telegram para reenviar a fila.") from None
+            self._json(
+                200,
+                {
+                    "redelivered": stats.redelivered,
+                    "failed": stats.delivery_failed,
+                    "expired": stats.delivery_expired,
+                    "items": delivery_queue(dsn),
+                },
+            )
 
         def _ready(self) -> None:
             try:

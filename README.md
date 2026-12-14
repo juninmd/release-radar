@@ -38,6 +38,9 @@ widget de desktop.
 - 🧹 **Sem repetição:** dedupe por ID, URL, conteúdo e **mesma obra** (vários trailers → um post).
 - 🗣️ **Transcrição opcional** de trailers via Whisper.
 - 🖥️ **Painel web** + **widget desktop** sempre no topo (Tauri + React).
+- 📅 **Agenda:** as estreias por mês no painel, "+ Calendário" por item e um feed `.ics`
+  para assinar no celular, com lembrete na véspera.
+- 📬 **Fila de entrega:** anúncio que o Telegram recusa é reenviado, não se perde.
 - 🔒 **Seguro por padrão:** proteção contra SSRF/XXE/CSRF, API com token fora do localhost.
 
 ## Como funciona
@@ -137,15 +140,30 @@ A tabela final da rodada usa estes rótulos, na ordem:
 Links encontrados · Novos links registrados · Itens analisados · Publicados no Telegram
 Já encontrados anteriormente · Sem anúncio de estreia · Já lançados
 Estreia futura não confirmada · Clipes e comentários · Trailer de obra já publicada
-Falhas de processamento
+Falhas de processamento · Aguardando entrega (fila) · Reenviados da fila
+Falhas de entrega no Telegram · Saíram da fila (estreia chegou)
 ```
+
+O código de saída do `run` serve para o agendador (cron, systemd, `docker compose run`)
+alertar, inclusive com `--json` (o JSON é impresso antes de sair):
+
+| Código | Quando |
+|---|---|
+| `0` | Rodada concluída sem falhas |
+| `1` | Rodada concluída com falhas de processamento ou de entrega, ou interrompida (`aborted`) |
+| `2` | Erro de configuração ou PostgreSQL fora do ar (mensagem curta, sem traceback) |
 
 ### Publicar no Telegram
 
 Preencha `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID`. A publicação usa foto de capa quando
-a fonte oferece miniatura e envia o texto com o Hype Score. **Sem essas duas variáveis a
-rodada analisa e grava os itens, mas nenhum é entregue** — e o item fica registrado como
-visto, então não é reenviado na rodada seguinte.
+a fonte oferece miniatura e envia o texto com o Hype Score.
+
+Um anúncio aprovado que não chega ao Telegram (429, rede, capa recusada ou Telegram não
+configurado) entra na **fila de entrega** (`status = pending_delivery`) em vez de se perder.
+Cada rodada começa reenviando a fila; depois de 5 tentativas reais o item vira `failed`, e
+se a estreia chegar antes da entrega ele sai da fila. Sem `TELEGRAM_BOT_TOKEN` e
+`TELEGRAM_CHAT_ID` os itens esperam na fila sem contar tentativa. O painel mostra a fila em
+**Status do radar** e reenvia na hora com `POST /api/deliveries/retry`.
 
 ## Fontes e configuração
 
@@ -228,10 +246,17 @@ Requisitos, desenvolvimento e geração do instalador em [desktop/README.md](des
 | Rota | Acesso | Descrição |
 |---|---|---|
 | `GET /api/releases` | aberta | 120 links mais recentes publicados (cache de 15 s; campos em [`docs/previews/api-example.json`](docs/previews/api-example.json)) |
+| `GET /api/calendar.ics` | aberta | Agenda iCalendar das estreias futuras com data exata, com lembrete na véspera; filtro opcional `?category=movies\|series\|games\|anime` |
 | `GET /api/health` | aberta | Saúde do serviço, sem tocar no banco |
 | `GET /healthz` | aberta | Liveness/readiness: faz `SELECT 1` e responde `503` se o banco cair |
 | `GET`/`POST /api/run` | token | Consulta o estado da rodada ou dispara uma nova em segundo plano |
 | `GET`/`PUT /api/settings` | token | Lê ou grava fontes e limites sem editar o `.env` |
+| `GET /api/runs` | token | Últimas 30 rodadas (`RunStats`) e o histórico de cada fonte nas 10 últimas rodadas reais |
+| `GET /api/deliveries` | token | Fila de entrega: itens aprovados que ainda não chegaram ao Telegram |
+| `POST /api/deliveries/retry` | token | Reenvia a fila agora (`409` com rodada em andamento ou sem Telegram) |
+
+Cada item de `/api/releases` traz também `hype` (0 a 100, o mesmo Hype Score do Telegram),
+`hype_signals` (`fanbase`, `buzz`, `track_record`, `pedigree`, de 0 a 10) e `hype_rationale`.
 
 Com `RELEASE_RADAR_API_TOKEN` definido, as rotas protegidas exigem
 `Authorization: Bearer <token>`. Sem token, elas respondem `403`; antes disso, a checagem de
@@ -280,6 +305,8 @@ usuário.
 - **Circuit breaker por rodada:** depois de 3 falhas seguidas, a transcrição é desligada;
   se a LLM falhar 3 vezes, a rodada para com `aborted: llm_unavailable` em vez de queimar candidatos.
 - **Estatísticas por rodada** (`--json` ou log `Run finished`): candidatos e falhas por fonte, tempos.
+  Cada rodada fica gravada em `radar_runs`; o painel mostra em **Status do radar** o histórico
+  de cada fonte e há quantas rodadas seguidas ela falha (`GET /api/runs`).
 - `LOG_FORMAT=json` emite logs JSON, prontos para Loki/Datadog/CloudWatch.
 - **Migrações** versionadas em `src/release_radar/sql/NNNN_nome.sql`, aplicadas na inicialização
   com advisory lock; nunca edite uma migração já aplicada.
@@ -367,8 +394,8 @@ pelo job do painel.
   positivo; os sinais de fãs, pedigree e histórico do Hype Score ficam zerados.
 - **Transcrição não vem embutida.** É preciso subir um serviço Whisper em `WHISPER_BASE_URL`;
   vídeos acima de `MAX_TRANSCRIPTION_SECONDS` (420 s por padrão) são analisados só por metadados.
-- **Sem Telegram, não há entrega.** O item é analisado, gravado e marcado como visto; não há
-  fila de reenvio.
+- **Sem Telegram, não há entrega.** O item é analisado e fica na fila de entrega até o
+  Telegram ser configurado.
 - **Datas dependem da fonte.** Se a fonte não declara a estreia, a LLM pode classificar como
   `unknown` e o release gate descarta o item.
 - **A API não tem login.** `GET /api/releases` é aberto; o token protege apenas escrita e
@@ -379,7 +406,7 @@ pelo job do painel.
 ## Segurança
 
 Veja [SECURITY.md](SECURITY.md) para reportar vulnerabilidades de forma privada. O coletor
-só acessa URLs públicas (`net_guard`), o XML é lido com `defusedxml` e o painel valida
+só acessa URLs públicas (`net_guard`, que também recusa quando o DNS não responde), o XML é lido com `defusedxml` e o painel valida
 `Host`/`Origin`. Nunca versione `.env`, tokens ou chaves.
 
 ## Licença

@@ -4,6 +4,7 @@ import contextlib
 import json
 from collections.abc import Sequence
 from dataclasses import asdict
+from datetime import datetime
 from typing import Any
 
 import psycopg2
@@ -151,6 +152,98 @@ def mark_posted(conn: psycopg2.extensions.connection, external_id: str) -> None:
             (external_id,),
         )
     conn.commit()
+
+
+def mark_pending_delivery(
+    conn: psycopg2.extensions.connection, external_id: str, reason: str, attempted: bool
+) -> int:
+    """Poe o item na fila de entrega e devolve quantas tentativas reais ja houve."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            UPDATE release_items
+            SET status = 'pending_delivery', delivery_error = %s,
+                delivery_attempts = delivery_attempts + %s, updated_at = NOW()
+            WHERE external_id = %s
+            RETURNING delivery_attempts
+            """,
+            (reason[:300], 1 if attempted else 0, external_id),
+        )
+        row = cur.fetchone()
+        cur.execute(
+            "INSERT INTO release_events (external_id, event_type, detail) "
+            "VALUES (%s, 'delivery_pending', %s)",
+            (external_id, Json({"reason": reason[:300]})),
+        )
+    conn.commit()
+    return int(row[0]) if row else 0
+
+
+def pending_deliveries(
+    conn: psycopg2.extensions.connection, limit: int = 20
+) -> list[dict[str, Any]]:
+    with conn.cursor(cursor_factory=RealDictCursor) as cur:
+        cur.execute(
+            """
+            SELECT external_id, source, title, url, channel, category, duration, upload_date,
+                   thumbnail, description, analysis, delivery_attempts, delivery_error,
+                   updated_at
+            FROM release_items
+            WHERE status = 'pending_delivery'
+               OR (status = 'delivering' AND updated_at < NOW() - INTERVAL '10 minutes')
+            ORDER BY updated_at ASC, id ASC LIMIT %s
+            """,
+            (limit,),
+        )
+        rows = [dict(row) for row in cur.fetchall()]
+    conn.commit()
+    return rows
+
+
+def claim_delivery(conn: psycopg2.extensions.connection, external_id: str) -> bool:
+    """Reserva o item para envio; False se outra rodada (ou o painel) ja o pegou.
+
+    Um 'delivering' abandonado (processo morto no meio do envio) volta a valer
+    depois de 10 minutos em `pending_deliveries`.
+    """
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            UPDATE release_items SET status = 'delivering', updated_at = NOW()
+            WHERE external_id = %s AND (status = 'pending_delivery'
+                OR (status = 'delivering' AND updated_at < NOW() - INTERVAL '10 minutes'))
+            """,
+            (external_id,),
+        )
+        claimed = cur.rowcount == 1
+    conn.commit()
+    return claimed
+
+
+def save_run(
+    conn: psycopg2.extensions.connection,
+    started_at: datetime,
+    dry_run: bool,
+    stats: dict[str, Any],
+) -> None:
+    with conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO radar_runs (started_at, dry_run, stats) VALUES (%s, %s, %s)",
+            (started_at, dry_run, Json(stats)),
+        )
+    conn.commit()
+
+
+def recent_runs(conn: psycopg2.extensions.connection, limit: int = 30) -> list[dict[str, Any]]:
+    with conn.cursor(cursor_factory=RealDictCursor) as cur:
+        cur.execute(
+            "SELECT id, started_at, finished_at, dry_run, stats FROM radar_runs "
+            "ORDER BY finished_at DESC, id DESC LIMIT %s",
+            (limit,),
+        )
+        rows = [dict(row) for row in cur.fetchall()]
+    conn.commit()
+    return rows
 
 
 def mark_skipped(conn: psycopg2.extensions.connection, external_id: str, reason: str) -> None:

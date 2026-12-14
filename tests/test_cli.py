@@ -76,3 +76,43 @@ def test_json_stdout_stays_parseable_with_real_pipeline_logs(postgres_dsn: str) 
     )
     assert json.loads(result.stdout)["discovered"] == 0
     assert "Discovered 0 candidates" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("stats", "code"),
+    [
+        (RunStats(), 0),
+        (RunStats(aborted="llm_unavailable"), 1),
+        (RunStats(failed=2), 1),
+        (RunStats(delivery_failed=1), 1),
+    ],
+)
+@pytest.mark.parametrize("as_json", [False, True])
+def test_run_exit_code_reflects_the_round(monkeypatch, capsys, stats, code, as_json) -> None:
+    monkeypatch.setattr(cli, "run_sync", lambda *_args, **_kwargs: stats)
+    monkeypatch.setattr("sys.argv", ["release-radar", "run", *(["--json"] if as_json else [])])
+    if code:
+        with pytest.raises(SystemExit) as error:
+            cli.main()
+        assert error.value.code == code
+    else:
+        cli.main()
+    out = capsys.readouterr().out
+    if as_json:
+        assert json.loads(out)["aborted"] == stats.aborted
+
+
+def test_run_without_database_exits_2_without_traceback(monkeypatch, capsys) -> None:
+    import psycopg2
+
+    def down(*_args, **_kwargs):
+        raise psycopg2.OperationalError("connection refused")
+
+    monkeypatch.setattr(cli, "run_sync", down)
+    monkeypatch.setattr("sys.argv", ["release-radar", "run"])
+    with pytest.raises(SystemExit) as error:
+        cli.main()
+    assert error.value.code == 2
+    err = capsys.readouterr().err
+    assert "Não foi possível conectar ao PostgreSQL" in err
+    assert "Traceback" not in err

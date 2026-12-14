@@ -20,6 +20,12 @@ class TelegramPublisher:
         self.bot_token = bot_token
         self.chat_id = chat_id
         self._bot: Bot | None = None
+        # Motivo da ultima recusa; vai para a fila de entrega.
+        self.last_error = ""
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.bot_token and self.chat_id)
 
     @property
     def bot(self) -> Bot | None:
@@ -31,8 +37,10 @@ class TelegramPublisher:
 
     async def publish(self, candidate: ReleaseCandidate, analysis: ReleaseAnalysis) -> bool:
         bot = self.bot
+        self.last_error = ""
         if bot is None:
             logger.warning("Telegram not configured; skipping %s", candidate.external_id)
+            self.last_error = "Telegram não configurado"
             return False
 
         text = format_message(candidate, analysis)
@@ -59,8 +67,9 @@ class TelegramPublisher:
                     disable_web_page_preview=False,
                 )
             return True
-        except Exception:
+        except Exception as exc:
             logger.exception("Failed to publish %s", candidate.external_id)
+            self.last_error = f"{type(exc).__name__}: {exc}"[:300]
             return False
 
 

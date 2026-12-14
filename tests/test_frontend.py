@@ -6,6 +6,7 @@ O navegador exercita HTML/CSS/JS reais; a API fornece dados ficticios isolados.
 from __future__ import annotations
 
 import os
+import re
 import threading
 from collections.abc import Iterator
 from datetime import datetime, timedelta
@@ -241,7 +242,7 @@ def test_video_badge_tells_trailers_apart_and_flags_fresh_posts(page, app_url: s
     expect(page.locator(".card").first.locator(".fresh")).to_have_text("Novo")
 
 
-def test_sort_by_nearest_premiere_puts_dated_upcoming_first_and_resets(page, app_url: str) -> None:
+def test_nearest_premiere_is_the_default_order_and_reset_restores_it(page, app_url: str) -> None:
     items = [
         {**ITEMS[0], "id": "far", "title": "Distante", "release_date": "2027-03-01"},
         {**ITEMS[1], "id": "done", "title": "Lançada"},
@@ -249,11 +250,12 @@ def test_sort_by_nearest_premiere_puts_dated_upcoming_first_and_resets(page, app
     ]
     load(page, app_url, items)
     titles = page.locator(".card h3")
-    assert titles.all_inner_texts() == ["Distante", "Lançada", "Próxima"]
-    page.get_by_label("Ordenar").select_option("soon")
+    # A primeira tela ja abre pela estreia mais proxima.
     assert titles.all_inner_texts() == ["Próxima", "Distante", "Lançada"]
-    page.get_by_role("button", name="Limpar filtros").click()
+    page.get_by_label("Ordenar").select_option("recent")
     assert titles.all_inner_texts() == ["Distante", "Lançada", "Próxima"]
+    page.get_by_role("button", name="Limpar filtros").click()
+    assert titles.all_inner_texts() == ["Próxima", "Distante", "Lançada"]
 
 
 def test_search_debounce_and_reset_focus(page, app_url: str) -> None:
@@ -299,3 +301,56 @@ def test_accessibility_live_regions_and_axe_audit(page, app_url: str) -> None:
         results = page.evaluate(f"() => {{ {axe_script}; return axe.run(); }}")
         violations = results.get("violations", [])
         assert len(violations) == 0, f"Axe accessibility violations found: {violations}"
+
+
+def test_first_screen_shows_a_release_without_scrolling(page, app_url: str) -> None:
+    page.set_viewport_size({"width": 390, "height": 844})
+    load(page, app_url)
+    top = page.locator(".card").first.bounding_box()
+    assert top is not None and top["y"] < 844
+
+
+def test_hype_sort_badge_and_reasons(page, app_url: str) -> None:
+    items = [
+        {**ITEMS[0], "hype": 40},
+        {
+            **ITEMS[2],
+            "hype": 88,
+            "hype_signals": {"fanbase": 9, "buzz": 8, "track_record": 7, "pedigree": 6},
+            "hype_rationale": "Estudio com historico forte.",
+        },
+    ]
+    load(page, app_url, items)
+    page.get_by_label("Ordenar").select_option("hype")
+    expect(page.locator(".card h3").first).to_have_text("A Última Cidade")
+    expect(page.get_by_label("Hype 88 de 100")).to_be_visible()
+    page.locator(".card").first.locator(".card-details summary").click()
+    expect(page.get_by_role("img", name="Base de fãs: 9 de 10")).to_be_visible()
+
+
+def test_agenda_groups_dated_premieres_and_offers_calendar(page, app_url: str) -> None:
+    items = [
+        {**ITEMS[0], "release_date": "2099-03-01"},
+        {**ITEMS[2], "release_date": "2099-01-10"},
+        ITEMS[1],
+    ]
+    load(page, app_url, items)
+    page.get_by_role("button", name="Agenda").click()
+    expect(page.locator(".agenda-row")).to_have_count(2)
+    expect(page.locator(".agenda-row h3").first).to_have_text("A Última Cidade")
+    expect(page.get_by_role("link", name="Assinar agenda")).to_have_attribute(
+        "href", re.compile(r"^webcal://127\.0\.0\.1:\d+/api/calendar\.ics$")
+    )
+    with page.expect_download() as download:
+        page.get_by_role("button", name="Adicionar A Última Cidade ao calendário").click()
+    assert download.value.suggested_filename.endswith(".ics")
+    page.get_by_role("button", name="Lista").click()
+    expect(page.locator(".card")).to_have_count(3)
+
+
+def test_status_panel_needs_the_token_when_the_api_refuses(page, app_url: str) -> None:
+    load(page, app_url)
+    page.route("**/api/runs", lambda route: route.fulfill(status=403, json={"error": "x"}))
+    page.route("**/api/deliveries", lambda route: route.fulfill(status=403, json={"error": "x"}))
+    page.get_by_text("Status do radar").click()
+    expect(page.locator("#ops-body")).to_contain_text("token")

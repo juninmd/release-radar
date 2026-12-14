@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import socket
+
 import httpx
 import pytest
 
@@ -79,3 +81,21 @@ def test_rss_follows_a_public_redirect() -> None:
 
     client = httpx.Client(transport=httpx.MockTransport(handler))
     assert _read_body(client, "https://feeds.example.test/old").startswith(b"<rss>")
+
+
+def test_dns_failure_is_treated_as_internal(monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken_dns(*_args: object, **_kwargs: object) -> list:
+        raise socket.gaierror("Name or service not known")
+
+    monkeypatch.setattr("release_radar.net_guard.socket.getaddrinfo", broken_dns)
+    with pytest.raises(InternalTargetError):
+        assert_public_url("https://feed-que-nao-resolve.example/rss")
+
+
+def test_dns_answer_pointing_inside_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "release_radar.net_guard.socket.getaddrinfo",
+        lambda *_a, **_k: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.5", 0))],
+    )
+    with pytest.raises(InternalTargetError):
+        assert_public_url("https://rebind.example/rss")
