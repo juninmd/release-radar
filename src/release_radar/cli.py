@@ -99,6 +99,10 @@ def print_table(stats: RunStats, dry_run: bool) -> None:
         "skipped_clip": "Clipes e comentários (não são trailers)",
         "skipped_duplicate": "Trailer de obra já publicada",
         "failed": "Falhas de processamento",
+        "delivery_pending": "Aguardando entrega (fila)",
+        "redelivered": "Reenviados da fila",
+        "delivery_failed": "Falhas de entrega no Telegram",
+        "delivery_expired": "Saíram da fila (estreia chegou)",
     }
     for key, label in labels.items():
         table.add_row(label, str(getattr(stats, key)))
