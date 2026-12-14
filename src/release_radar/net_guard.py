@@ -79,14 +79,20 @@ def is_internal_host(host: str) -> bool:
 
 
 def resolves_internal(host: str) -> bool:
-    """Resolve como o cliente HTTP vai resolver; falha de DNS nao bloqueia."""
+    """Resolve como o cliente HTTP vai resolver.
+
+    Falha de DNS bloqueia (fail-closed): um nome que nao resolve agora pode resolver
+    para um IP interno logo depois, e sem resposta nao ha como provar que e publico.
+    """
     host = normalize_host(host)
     if not host:
         return True
     try:
         infos = socket.getaddrinfo(host, None)
     except (socket.gaierror, UnicodeError, OSError):
-        return False
+        return True
+    if not infos:
+        return True
     return any(is_internal_address(str(info[4][0])) for info in infos)
 
 

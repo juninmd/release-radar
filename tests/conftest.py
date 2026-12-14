@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import socket
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
@@ -9,6 +10,22 @@ import psycopg2
 import pytest
 from psycopg2 import sql
 from psycopg2.extensions import make_dsn
+
+PUBLIC_TEST_IP = "93.184.216.34"
+
+
+@pytest.fixture(autouse=True)
+def offline_public_dns(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Testes nao resolvem DNS de verdade; todo nome vira um IP publico de exemplo.
+
+    A barreira de SSRF bloqueia quando o DNS falha, entao sem isto qualquer teste com
+    host ficticio (example.test) seria recusado. Testes de net_guard sobrescrevem.
+    """
+
+    def fake_getaddrinfo(host: str, *_args: object, **_kwargs: object) -> list[tuple]:
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (PUBLIC_TEST_IP, 0))]
+
+    monkeypatch.setattr("release_radar.net_guard.socket.getaddrinfo", fake_getaddrinfo)
 
 
 @pytest.fixture
