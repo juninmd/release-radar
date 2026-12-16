@@ -14,7 +14,7 @@ MAX_LINE_OCTETS = 75
 def escape_text(value: str) -> str:
     return (
         value.replace("\\", "\\\\")
-        .replace(";", "\;")
+        .replace(";", "\\;")
         .replace(",", "\\,")
         .replace("\r\n", "\\n")
         .replace("\n", "\\n")
