@@ -3,17 +3,17 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#101921" />
+    <meta name="theme-color" content="#0d151c" />
+    <meta name="color-scheme" content="dark" />
     <title>Release Radar · Filmes, séries, jogos e animes</title>
     <link rel="stylesheet" href="/app.css" />
     <script type="module" src="/app.js"></script>
   </head>
   <body>
     <header class="topbar">
-      <a class="brand" href="/" aria-label="RELEASERADAR, início"
-        ><span class="brand-mark" aria-hidden="true">◉</span> RELEASE<span
-          >RADAR</span
-        ></a
+      <a class="brand" href="/" aria-label="Release Radar, início"
+        ><span class="brand-mark" aria-hidden="true"></span
+        ><span class="brand-name">Release <span>Radar</span></span></a
       >
       <span class="topbar-note">Filmes, séries, jogos e animes que ainda vão estrear</span>
     </header>
@@ -40,21 +40,21 @@
               data-kind="video"
               aria-pressed="false"
             >
-              ▶ YouTube</button
+              <span class="tab-icon" aria-hidden="true">▶</span>YouTube</button
             ><button
               type="button"
               class="tab"
               data-kind="article"
               aria-pressed="false"
             >
-              ↗ Artigos</button
+              <span class="tab-icon" aria-hidden="true">↗</span>Artigos</button
             ><button
               type="button"
               class="tab"
               data-kind="catalog"
               aria-pressed="false"
             >
-              ▣ Páginas oficiais
+              <span class="tab-icon" aria-hidden="true">▣</span>Páginas oficiais
             </button>
           </div>
           <label class="search"
@@ -122,7 +122,8 @@
             >
           </div>
         </div>
-        <div id="status" class="status" role="status">
+        <div id="status" class="status" role="status" data-state="loading">
+          <span class="status-icon" aria-hidden="true"></span>
           <p id="status-text">Buscando novidades…</p>
           <button id="retry" class="refresh-button" type="button" hidden>
             Tentar novamente
@@ -140,7 +141,7 @@
       </details>
     </main>
     <footer>
-      <span>RELEASE RADAR</span
+      <span class="footer-brand">Release Radar</span
       ><span class="source-guide"
         >YouTube: trailers, teasers e anúncios, um por obra (clipes e cenas ficam de fora) ·
         Artigos: notícias · Páginas oficiais: Steam, Kitsu, AniList, MyAnimeList, TVmaze e
