@@ -996,9 +996,19 @@ footer {
 
 /* ---------- Responsivo ---------- */
 @media (max-width: 860px) {
+  /* Em coluna, sem wrap: com wrap a linha flex mede o max-content das abas e
+     estica abas e busca alem da largura da pagina. */
   .controls {
     flex-direction: column;
+    flex-wrap: nowrap;
     align-items: stretch;
+  }
+  .controls > * {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .tabs {
+    align-self: flex-start;
   }
   .search {
     flex-basis: auto;
@@ -1019,19 +1029,21 @@ footer {
   .browse {
     padding-top: var(--s-5);
   }
+  /* Quatro abas em grade 2x2: todas visiveis, sem rolagem escondida. */
   .tabs {
-    display: flex;
-    overflow-x: auto;
-    scrollbar-width: none;
+    align-self: stretch;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     border-radius: var(--r-md);
   }
-  .tabs::-webkit-scrollbar {
-    display: none;
-  }
   .tab {
-    flex: none;
+    justify-content: center;
+    min-width: 0;
     min-height: var(--tap);
+    padding: var(--s-1) var(--s-3);
     border-radius: var(--r-sm);
+    white-space: normal;
+    text-align: center;
   }
   .view {
     min-height: var(--tap);
