@@ -517,9 +517,6 @@ h1 {
   box-shadow: var(--shadow);
 }
 .card {
-  /* Fora da tela o navegador pula layout e pintura; a altura reservada evita saltos. */
-  content-visibility: auto;
-  contain-intrinsic-size: auto 470px;
   transition:
     transform 0.2s var(--ease),
     border-color 0.2s var(--ease);
