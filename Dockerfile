@@ -8,10 +8,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg curl ca-certificates \
-    && rm -rf /var/lib/apt/lists/* \
-    && groupadd --system --gid 10001 radar \
+# ffmpeg estatico (so o binario que o yt-dlp usa para extrair o audio em WAV)
+# em vez do pacote do Debian, que puxa centenas de bibliotecas. O python:slim ja
+# traz ca-certificates, e nada no app usa curl.
+COPY --from=mwader/static-ffmpeg:8.0 /ffmpeg /usr/local/bin/ffmpeg
+
+RUN groupadd --system --gid 10001 radar \
     && useradd --system --uid 10001 --gid radar --create-home --home-dir /home/radar radar
 
 # Versao fixa: o build de hoje precisa ser o mesmo de amanha.
