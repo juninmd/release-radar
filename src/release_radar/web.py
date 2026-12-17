@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import contextlib
+import gzip
 import hashlib
 import hmac
 import json
 import logging
 import math
+import threading
 from datetime import UTC, date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -42,6 +44,8 @@ FILES = {
     "/app.js": ("app.js", "text/javascript"),
 }
 MAX_BODY_BYTES = 64 * 1024
+# Corpos menores que isto nao compensam o gzip (cabecalhos + CPU).
+GZIP_MIN_BYTES = 1024
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
 ROUTES: dict[str, set[str]] = {
     "/api/health": {"GET"},
@@ -64,6 +68,59 @@ logger = logging.getLogger(__name__)
 BATCH_SIZE = 240
 MAX_SCANNED_ROWS = 5000
 TRAILER_TYPES = {"trailer", "teaser", "announcement"}
+
+
+class PanelServer(ThreadingHTTPServer):
+    """Servidor do painel com fila de conexoes maior que o padrao (5) do socketserver.
+
+    Com fila 5, rajadas de clientes (o app desktop e varias abas) perdiam SYN e esperavam
+    o reenvio do TCP (1 s, 3 s...): p99 de varios segundos com o servidor ocioso.
+    """
+
+    request_queue_size = 128
+    daemon_threads = True
+
+
+def accepts_gzip(header: str) -> bool:
+    for part in header.split(","):
+        name, _, params = part.strip().partition(";")
+        if name.strip().lower() in {"gzip", "*"}:
+            q = params.strip().lower().removeprefix("q=")
+            return not (params and q.replace("0", "").strip(".") == "")
+    return False
+
+
+class EncodedBody:
+    """Corpo pronto (bytes + gzip + ETag), calculado uma vez e reaproveitado."""
+
+    __slots__ = ("raw", "gz", "etag")
+
+    def __init__(self, raw: bytes) -> None:
+        self.raw = raw
+        self.gz = gzip.compress(raw, compresslevel=6) if len(raw) >= GZIP_MIN_BYTES else None
+        self.etag = f'"{hashlib.sha256(raw).hexdigest()[:16]}"'
+
+
+class StaticFiles:
+    """Le e comprime cada arquivo do painel uma vez; relê so quando o arquivo muda no disco."""
+
+    def __init__(self, root: Path) -> None:
+        self._root = root
+        self._lock = threading.Lock()
+        self._entries: dict[str, tuple[tuple[int, int], EncodedBody]] = {}
+
+    def get(self, filename: str) -> EncodedBody:
+        path = self._root / filename
+        stat = path.stat()
+        key = (stat.st_mtime_ns, stat.st_size)
+        with self._lock:
+            cached = self._entries.get(filename)
+            if cached and cached[0] == key:
+                return cached[1]
+        encoded = EncodedBody(path.read_bytes())
+        with self._lock:
+            self._entries[filename] = (key, encoded)
+        return encoded
 
 
 class ApiError(Exception):
@@ -338,6 +395,19 @@ def create_server(
     limiter = RateLimiter(burst=rate_burst, per_second=rate_per_second)
     trusted_hosts = _build_trusted_hosts(host, base_settings.release_radar_allowed_hosts)
     write_limiter = RateLimiter(burst=write_rate_burst, per_second=write_rate_per_second)
+    static_files = StaticFiles(STATIC)
+    # A lista vem do TTLCache; serializar (~100 KB) e comprimir so quando ela muda.
+    releases_body: dict[str, tuple[list[dict], EncodedBody]] = {}
+    releases_lock = threading.Lock()
+
+    def encoded_releases(items: list[dict]) -> EncodedBody:
+        with releases_lock:
+            cached = releases_body.get("items")
+            if cached and cached[0] is items:
+                return cached[1]
+            encoded = EncodedBody(json.dumps({"items": items}, ensure_ascii=False).encode())
+            releases_body["items"] = (items, encoded)
+            return encoded
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "ReleaseRadar"
@@ -385,7 +455,9 @@ def create_server(
                     elif path == "/healthz":
                         self._ready()
                     elif path == "/api/releases":
-                        self._json(200, {"items": self._releases()})
+                        self._send_encoded(
+                            200, "application/json", encoded_releases(self._releases()), "no-store"
+                        )
                     elif path == "/api/run":
                         self._require_token()
                         self._start_run() if method == "POST" else self._json(200, job.snapshot())
@@ -582,17 +654,40 @@ def create_server(
 
         def _send_file(self, path: str) -> None:
             filename, mime = FILES[path]
-            body = (STATIC / filename).read_bytes()
-            etag = f'"{hashlib.sha256(body).hexdigest()[:16]}"'
-            not_modified = etag in (self.headers.get("If-None-Match") or "").split(", ")
-            self.send_response(304 if not_modified else 200)
-            self.send_header("Content-Type", f"{mime}; charset=utf-8")
+            encoded = static_files.get(filename)
+            if_none_match = self.headers.get("If-None-Match") or ""
+            if encoded.etag in [tag.strip() for tag in if_none_match.split(",")]:
+                self.send_response(304)
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("ETag", encoded.etag)
+                self._finish_headers(b"", csp=True, send_body=False)
+                return
             # Revalida a cada uso: um deploy novo aparece na hora; sem mudanca, vem 304.
-            self.send_header("Cache-Control", "no-cache")
-            self.send_header("ETag", etag)
-            self._finish_headers(
-                b"" if not_modified else body, csp=True, send_body=not not_modified
+            self._send_encoded(200, mime, encoded, "no-cache", etag=True)
+
+        def _send_encoded(
+            self,
+            status: int,
+            mime: str,
+            encoded: EncodedBody,
+            cache_control: str,
+            *,
+            etag: bool = False,
+        ) -> None:
+            use_gzip = encoded.gz is not None and accepts_gzip(
+                self.headers.get("Accept-Encoding", "")
             )
+            self.send_response(status)
+            self.send_header("Content-Type", f"{mime}; charset=utf-8")
+            self.send_header("Cache-Control", cache_control)
+            if etag:
+                self.send_header("ETag", encoded.etag)
+            if encoded.gz is not None:
+                self.send_header("Vary", "Accept-Encoding")
+            if use_gzip:
+                self.send_header("Content-Encoding", "gzip")
+            body = encoded.gz if use_gzip and encoded.gz is not None else encoded.raw
+            self._finish_headers(body, csp=True)
 
         def _error(self, status: int) -> None:
             self.send_error(status)
@@ -624,8 +719,7 @@ def create_server(
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
             logger.info("%s - %s", self.address_string(), format % args)
 
-    server = ThreadingHTTPServer((host, port), Handler)
-    server.daemon_threads = True
+    server = PanelServer((host, port), Handler)
     original_close = server.server_close
 
     def close() -> None:

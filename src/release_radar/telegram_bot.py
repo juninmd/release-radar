@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import logging
 from html import escape as html_escape
-
-from telegram import Bot
+from typing import TYPE_CHECKING
 
 from .hype import hype_badge, hype_score
 from .links import link_kind
 from .models import ReleaseAnalysis, ReleaseCandidate
+
+if TYPE_CHECKING:
+    from telegram import Bot
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +34,8 @@ class TelegramPublisher:
         if not self.bot_token or not self.chat_id:
             return None
         if self._bot is None:
+            from telegram import Bot  # import tardio: o painel web nao usa o bot
+
             self._bot = Bot(self.bot_token)
         return self._bot
 

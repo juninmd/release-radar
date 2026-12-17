@@ -96,7 +96,7 @@ export default function App() {
         </div>
       </main>
       <footer className="footer">
-        <span>RELEASE RADAR</span>
+        <span>Release Radar</span>
         <span>{radar.items.length} links no radar</span>
       </footer>
       {view === "settings" && radar.config ? (

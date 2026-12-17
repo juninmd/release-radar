@@ -3,13 +3,15 @@ from __future__ import annotations
 import json
 import logging
 import re
+import sys
 from datetime import date
-from typing import Any
-
-from openai import OpenAI
+from typing import TYPE_CHECKING, Any
 
 from .models import CATALOG_SOURCES, HypeSignals, ReleaseAnalysis, ReleaseCandidate
 from .work_identity import classify_video_title
+
+if TYPE_CHECKING:
+    from openai import OpenAI
 
 logger = logging.getLogger(__name__)
 # O SDK ja aplica backoff exponencial em 408/409/429/5xx e erros de conexao.
@@ -37,7 +39,7 @@ def analyze_release(
     if not api_key:
         return fallback_analysis(candidate, transcript)
 
-    client = OpenAI(
+    client = _openai_class()(
         base_url=base_url, api_key=api_key, timeout=timeout, max_retries=LLM_MAX_RETRIES
     )
     response = client.chat.completions.create(
@@ -260,3 +262,22 @@ def fallback_analysis(
         release_status="upcoming" if candidate.source in CATALOG_SOURCES else "unknown",
         content_type=content_type,
     )
+
+
+def _openai_class() -> type[OpenAI]:
+    # Leitura via modulo: respeita o OpenAI trocado em teste (monkeypatch).
+    return sys.modules[__name__].OpenAI
+
+
+def __getattr__(name: str) -> Any:
+    """Importa o SDK da OpenAI so quando a analise roda.
+
+    O painel web le `analysis_from_json` deste modulo; carregar o SDK no import
+    custava ~0,4 s e ~25 MB de RSS no boot do painel sem uso nenhum.
+    """
+    if name == "OpenAI":
+        from openai import OpenAI
+
+        globals()["OpenAI"] = OpenAI
+        return OpenAI
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

@@ -5,9 +5,11 @@ import {
   groupAgenda,
   hypeSignalRows,
   makeCard,
+  makeSkeletons,
   renderOps,
   runSummary,
   sortItems,
+  statusState,
   type ReleaseItem,
 } from "../src/app";
 
@@ -71,6 +73,63 @@ describe("hype", () => {
     expect(rows.querySelectorAll(".signal")).toHaveLength(4);
     expect(rows.textContent).toContain("Franquia grande.");
     expect(hypeSignalRows(items[2]!, document)).toBeNull();
+  });
+});
+
+describe("card details", () => {
+  it("builds the details only when opened", () => {
+    const card = makeCard(items[0]!, document);
+    const details = card.querySelector<HTMLDetailsElement>(".card-details")!;
+    expect(details.querySelector(".details-body")).toBeNull();
+    details.querySelector("summary")!.click();
+    expect(details.querySelectorAll(".details-body")).toHaveLength(1);
+    expect(details.textContent).toContain("Por que hype 87");
+    // Abrir de novo nao duplica o conteudo.
+    details.querySelector("summary")!.click();
+    details.querySelector("summary")!.click();
+    expect(details.querySelectorAll(".details-body")).toHaveLength(1);
+  });
+
+  it("sizes the signal bars without inline styles", () => {
+    const rows = hypeSignalRows(items[0]!, document)!;
+    const fill = rows.querySelector<HTMLElement>(".signal-bar span")!;
+    expect(fill.dataset.value).toBe("9");
+    expect(fill.getAttribute("style")).toBeNull();
+  });
+});
+
+describe("loading and status states", () => {
+  it("shows skeletons only until the first load", async () => {
+    document.body.innerHTML = `
+      <p id="result-count"></p>
+      <input id="search" /><select id="category"><option value="all">x</option></select>
+      <select id="availability"><option value="all">x</option></select>
+      <select id="sort"><option value="soon">x</option></select>
+      <button id="reset-filters"></button><span id="updated-at"></span><button id="refresh"></button>
+      <div id="status"><p id="status-text"></p><button id="retry"></button></div>
+      <div id="cards"></div>`;
+    let resolve: (value: unknown) => void = () => {};
+    const fetchImpl = vi.fn(() => new Promise((r) => (resolve = r)));
+    const app = createApp(document, { fetchImpl: fetchImpl as never });
+    const loading = app.loadItems();
+    const cards = document.querySelector<HTMLDivElement>("#cards")!;
+    expect(cards.querySelectorAll(".card-skeleton")).toHaveLength(6);
+    expect(cards.querySelector(".card-skeleton")!.getAttribute("aria-hidden")).toBe("true");
+    expect(document.querySelector<HTMLElement>("#status")!.dataset.state).toBe("loading");
+    resolve({ ok: true, json: async () => ({ items }) });
+    await loading;
+    expect(cards.querySelectorAll(".card-skeleton")).toHaveLength(0);
+    expect(cards.querySelectorAll(".card")).toHaveLength(4);
+    expect(cards.getAttribute("aria-busy")).toBe("false");
+  });
+
+  it("names each status state", () => {
+    const base = { hasLoaded: false, isLoading: false, loadError: false };
+    expect(statusState({ ...base, isLoading: true }, { total: 0 })).toBe("loading");
+    expect(statusState({ ...base, loadError: true }, { total: 3 })).toBe("error");
+    expect(statusState({ ...base, hasLoaded: true }, { total: 0 })).toBe("empty");
+    expect(statusState({ ...base, hasLoaded: true }, { total: 3 })).toBe("filtered");
+    expect(makeSkeletons(2, document)).toHaveLength(2);
   });
 });
 

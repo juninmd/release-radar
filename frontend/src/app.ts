@@ -335,6 +335,30 @@ export function statusMessage(
     : "Ainda não há lançamentos publicados. As próximas descobertas aparecerão aqui.";
 }
 
+export type StatusState = "loading" | "error" | "empty" | "filtered";
+
+/** Qual estado o aviso mostra, para o CSS dar icone e cor a cada um. */
+export function statusState(state: LoadState, counts: { total: number }): StatusState {
+  if (state.loadError) return "error";
+  if (state.isLoading && !state.hasLoaded) return "loading";
+  return counts.total ? "filtered" : "empty";
+}
+
+/** Cartoes-fantasma enquanto a primeira carga nao chega: a grade nao "pula" ao carregar. */
+export function makeSkeletons(count: number, doc: Document = document): HTMLElement[] {
+  return Array.from({ length: count }, () => {
+    const card = doc.createElement("div");
+    card.className = "card-skeleton";
+    card.setAttribute("aria-hidden", "true");
+    for (const part of ["sk-thumb", "sk-line short", "sk-line", "sk-line", "sk-line half"]) {
+      const block = doc.createElement("span");
+      block.className = part;
+      card.append(block);
+    }
+    return card;
+  });
+}
+
 export function detailParagraph(title: string, text: string, doc: Document = document): HTMLElement {
   const section = doc.createElement("div");
   const heading = doc.createElement("h4");
@@ -356,7 +380,10 @@ export function makeCard(item: ReleaseItem, doc: Document = document): HTMLEleme
     contentLabels[item.content_type ?? ""] ?? (isLinkKind(item.kind) ? kindLabels[item.kind] : "Link");
   const fallback = () => {
     thumb.classList.add("thumb-fallback");
-    thumb.replaceChildren(doc.createTextNode("◉"), badge);
+    const mark = doc.createElement("span");
+    mark.className = "radar-mark";
+    mark.setAttribute("aria-hidden", "true");
+    thumb.replaceChildren(mark, badge);
   };
   const imgUrl = safeUrl(item.thumbnail);
   if (imgUrl?.startsWith("https:")) {
@@ -364,6 +391,9 @@ export function makeCard(item: ReleaseItem, doc: Document = document): HTMLEleme
     img.src = imgUrl;
     img.alt = "";
     img.loading = "lazy";
+    img.decoding = "async";
+    img.width = 320;
+    img.height = 180;
     img.referrerPolicy = "no-referrer";
     img.onerror = fallback;
     thumb.append(img, badge);
@@ -432,21 +462,34 @@ export function makeCard(item: ReleaseItem, doc: Document = document): HTMLEleme
   }
   bottom.append(windowLabel, link);
   body.append(meta, title, availability, summary);
-  const signals = hypeSignalRows(item, doc);
-  if (item.summary || item.why_it_matters || item.platforms?.length || signals) {
+  const hasSignals = hypeOf(item) !== null && Boolean(item.hype_signals);
+  if (item.summary || item.why_it_matters || item.platforms?.length || hasSignals) {
     const details = doc.createElement("details");
     details.className = "card-details";
     const toggle = doc.createElement("summary");
     toggle.textContent = "Ver detalhes";
     details.append(toggle);
-    if (item.summary) details.append(detailParagraph("Sobre a obra", item.summary, doc));
-    if (item.why_it_matters) {
-      details.append(detailParagraph("Por que acompanhar", item.why_it_matters, doc));
-    }
-    if (Array.isArray(item.platforms) && item.platforms.length) {
-      details.append(detailParagraph("Onde assistir ou jogar", item.platforms.join(", "), doc));
-    }
-    if (signals) details.append(signals);
+    // O conteudo so e montado na primeira abertura: com 120 cartoes, metade dos nos
+    // do DOM eram detalhes que quase ninguem abre.
+    const fill = (): void => {
+      if (details.childElementCount > 1) return;
+      const content = doc.createElement("div");
+      content.className = "details-body";
+      if (item.summary) content.append(detailParagraph("Sobre a obra", item.summary, doc));
+      if (item.why_it_matters) {
+        content.append(detailParagraph("Por que acompanhar", item.why_it_matters, doc));
+      }
+      if (Array.isArray(item.platforms) && item.platforms.length) {
+        content.append(detailParagraph("Onde assistir ou jogar", item.platforms.join(", "), doc));
+      }
+      const signals = hypeSignalRows(item, doc);
+      if (signals) content.append(signals);
+      details.append(content);
+    };
+    toggle.addEventListener("click", fill);
+    details.addEventListener("toggle", () => {
+      if (details.open) fill();
+    });
     body.append(details);
   }
   body.append(bottom);
@@ -475,7 +518,8 @@ export function hypeSignalRows(item: ReleaseItem, doc: Document = document): HTM
     bar.setAttribute("role", "img");
     bar.setAttribute("aria-label", `${hypeSignalLabels[key]}: ${value} de 10`);
     const fill = doc.createElement("span");
-    fill.style.width = `${value * 10}%`;
+    // Largura pelo CSS ([data-value]): sem estilo inline, compativel com a CSP.
+    fill.dataset.value = String(value);
     bar.append(fill);
     const number = doc.createElement("span");
     number.textContent = String(value);
@@ -641,7 +685,9 @@ export function createApp(doc: Document, options: AppOptions = {}): AppControlle
       }
       return card;
     });
-    cards.replaceChildren(...orderedCards);
+    const firstLoad = isLoading && !hasLoaded;
+    cards.replaceChildren(...(firstLoad ? makeSkeletons(6, doc) : orderedCards));
+    cards.setAttribute("aria-busy", String(isLoading));
     count.textContent = countLabel(visible.length, items.length, loadState());
     refresh.disabled = isLoading;
     refresh.textContent = isLoading ? "Atualizando…" : "Atualizar";
@@ -652,6 +698,7 @@ export function createApp(doc: Document, options: AppOptions = {}): AppControlle
       total: items.length,
     });
     status.hidden = message === null;
+    status.dataset.state = statusState(loadState(), { total: items.length });
     if (message !== null) statusText.textContent = message;
     for (const tab of tabs) {
       const active = tab.dataset.kind === selectedKind;

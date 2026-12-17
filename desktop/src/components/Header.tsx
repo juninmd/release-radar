@@ -16,7 +16,7 @@ export function Header({ online, freshCount, pinned, onBell, onTogglePin, onHide
           ◉
         </span>
         <span>
-          RELEASE<b>RADAR</b>
+          Release <b>Radar</b>
         </span>
       </div>
       <div className="topbar-actions">

@@ -3,11 +3,12 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
-
-import yt_dlp
+from typing import TYPE_CHECKING, Any
 
 from .models import ReleaseCandidate
+
+if TYPE_CHECKING:
+    from types import ModuleType
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +31,7 @@ def get_channel_candidates(
         **(extra_opts or {}),
     }
     try:
-        with yt_dlp.YoutubeDL(opts) as ydl:
+        with _yt_dlp().YoutubeDL(opts) as ydl:
             info = ydl.extract_info(url, download=False)
     except Exception as exc:
         logger.exception("Failed to fetch channel %s", channel)
@@ -81,7 +82,7 @@ def enrich_candidate(
         **(extra_opts or {}),
     }
     try:
-        with yt_dlp.YoutubeDL(opts) as ydl:
+        with _yt_dlp().YoutubeDL(opts) as ydl:
             info = ydl.extract_info(candidate.url, download=False)
     except Exception:
         logger.exception("Failed to enrich video %s", candidate.external_id)
@@ -116,10 +117,17 @@ def download_audio(
         "postprocessor_args": {"ffmpeg": ["-ar", "16000", "-ac", "1"]},
         **(extra_opts or {}),
     }
-    with yt_dlp.YoutubeDL(opts) as ydl:
+    with _yt_dlp().YoutubeDL(opts) as ydl:
         info = ydl.extract_info(candidate.url, download=True)
     video_id = str(info.get("id") or candidate.external_id)
     wav_path = output_dir / f"{video_id}.wav"
     if not wav_path.exists():
         raise FileNotFoundError(f"Expected WAV file not found: {wav_path}")
     return wav_path
+
+
+def _yt_dlp() -> ModuleType:
+    # Import tardio: o yt-dlp so e usado na rodada; o painel web nao paga o custo no boot.
+    import yt_dlp
+
+    return yt_dlp

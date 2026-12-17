@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import subprocess
+import sys
 import threading
 from collections.abc import Iterator
 
@@ -9,7 +11,7 @@ import pytest
 from release_radar.analyzer import analysis_from_json
 from release_radar.db import get_connection, init_db, mark_posted, reserve_candidate, save_analysis
 from release_radar.models import ReleaseCandidate
-from release_radar.web import create_server
+from release_radar.web import accepts_gzip, create_server
 
 
 @pytest.fixture
@@ -109,6 +111,38 @@ def test_static_files_use_etag_and_answer_304_when_unchanged(web_url: str) -> No
     assert again.content == b""
     assert again.headers["etag"] == etag
     assert httpx.get(f"{web_url}/app.js", headers={"If-None-Match": '"outro"'}).status_code == 200
+
+
+def test_static_and_releases_are_gzipped_when_the_client_accepts(web_url: str) -> None:
+    for path in ("/app.js", "/api/releases"):
+        plain = httpx.get(f"{web_url}{path}", headers={"Accept-Encoding": "identity"})
+        packed = httpx.get(f"{web_url}{path}", headers={"Accept-Encoding": "gzip"})
+        assert "content-encoding" not in plain.headers
+        assert plain.headers["vary"] == "Accept-Encoding"
+        assert packed.headers["content-encoding"] == "gzip"
+        assert int(packed.headers["content-length"]) < len(plain.content)
+        # httpx descomprime: o conteudo final e o mesmo.
+        assert packed.content == plain.content
+    assert packed.json()["items"]
+
+
+def test_accepts_gzip_honours_quality_zero() -> None:
+    assert accepts_gzip("gzip, deflate, br")
+    assert accepts_gzip("br;q=1.0, gzip;q=0.8")
+    assert accepts_gzip("*")
+    assert not accepts_gzip("gzip;q=0")
+    assert not accepts_gzip("identity")
+    assert not accepts_gzip("")
+
+
+def test_panel_import_does_not_load_the_llm_telegram_or_youtube_sdks() -> None:
+    # O painel sobe sem pagar o import do SDK da OpenAI, do bot e do yt-dlp.
+    code = (
+        "import sys, release_radar.web; "
+        "print(sorted({'openai', 'telegram', 'yt_dlp'} & set(sys.modules)))"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == "[]"
 
 
 def test_healthz_checks_the_database(web_url: str) -> None:
