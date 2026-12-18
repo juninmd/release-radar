@@ -14,7 +14,6 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 TELEGRAM_MAX_LEN = 4096
-CAPTION_MAX_LEN = 1024
 
 
 class TelegramPublisher:
@@ -54,7 +53,7 @@ class TelegramPublisher:
                 await bot.send_photo(
                     chat_id=self.chat_id,
                     photo=candidate.thumbnail,
-                    caption=caption[:CAPTION_MAX_LEN],
+                    caption=caption,
                     parse_mode="HTML",
                 )
                 await bot.send_message(
@@ -78,16 +77,25 @@ class TelegramPublisher:
 
 
 def format_caption(candidate: ReleaseCandidate, analysis: ReleaseAnalysis) -> str:
+    # Campos longos sao cortados antes do escape/HTML: cortar o HTML pronto quebraria
+    # tag/entidade e o Telegram recusaria a legenda inteira.
+    title = clip_text(analysis.title, 360)
+    channel = clip_text(candidate.channel, 120)
+    window = clip_text(analysis.release_window, 120)
     return "\n".join(
         [
-            f"🚨 <b>{escape(analysis.title)}</b>",
-            f"🎭 {category_label(analysis.category)} | {escape(candidate.channel)}",
+            f"🚨 <b>{escape(title)}</b>",
+            f"🎭 {category_label(analysis.category)} | {escape(channel)}",
             *content_line(analysis),
             escape(hype_badge(hype_score(analysis))),
-            f"🗓 {escape(analysis.release_window)}",
+            f"🗓 {escape(window)}",
             f'{link_icon(candidate)} <a href="{escape(candidate.url)}">{link_label(candidate)}</a>',
         ]
     )
+
+
+def clip_text(value: str, limit: int) -> str:
+    return value if len(value) <= limit else value[: limit - 1].rstrip() + "…"
 
 
 def format_message(candidate: ReleaseCandidate, analysis: ReleaseAnalysis) -> str:

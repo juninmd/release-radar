@@ -82,23 +82,48 @@ class PanelServer(ThreadingHTTPServer):
 
 
 def accepts_gzip(header: str) -> bool:
+    """Negocia gzip pelo RFC 9110: q=0 explicito vence o curinga `*`."""
+    explicit: float | None = None
+    wildcard: float | None = None
     for part in header.split(","):
         name, _, params = part.strip().partition(";")
-        if name.strip().lower() in {"gzip", "*"}:
-            q = params.strip().lower().removeprefix("q=")
-            return not (params and q.replace("0", "").strip(".") == "")
-    return False
+        name = name.strip().lower()
+        if name not in {"gzip", "*"}:
+            continue
+        quality = 1.0
+        for param in params.split(";"):
+            key, _, value = param.strip().partition("=")
+            if key.strip().lower() == "q":
+                try:
+                    quality = float(value.strip())
+                except ValueError:
+                    quality = 0.0
+                break
+        if name == "gzip":
+            explicit = quality if explicit is None else max(explicit, quality)
+        else:
+            wildcard = quality if wildcard is None else max(wildcard, quality)
+    accepted = explicit if explicit is not None else wildcard
+    return accepted is not None and accepted > 0
 
 
 class EncodedBody:
     """Corpo pronto (bytes + gzip + ETag), calculado uma vez e reaproveitado."""
 
-    __slots__ = ("raw", "gz", "etag")
+    __slots__ = ("raw", "gz", "etag", "gz_etag")
 
     def __init__(self, raw: bytes) -> None:
         self.raw = raw
         self.gz = gzip.compress(raw, compresslevel=6) if len(raw) >= GZIP_MIN_BYTES else None
-        self.etag = f'"{hashlib.sha256(raw).hexdigest()[:16]}"'
+        self.etag = hashlib.sha256(raw).hexdigest()[:16]
+        # ETag forte identifica a representacao: gzip e cru tem bytes diferentes.
+        self.gz_etag = (
+            hashlib.sha256(self.gz).hexdigest()[:16] if self.gz is not None else self.etag
+        )
+
+    def etag_for(self, gzipped: bool) -> str:
+        value = self.gz_etag if gzipped and self.gz is not None else self.etag
+        return f'"{value}"'
 
 
 class StaticFiles:
@@ -655,15 +680,21 @@ def create_server(
         def _send_file(self, path: str) -> None:
             filename, mime = FILES[path]
             encoded = static_files.get(filename)
+            use_gzip = encoded.gz is not None and accepts_gzip(
+                self.headers.get("Accept-Encoding", "")
+            )
+            etag = encoded.etag_for(use_gzip)
             if_none_match = self.headers.get("If-None-Match") or ""
-            if encoded.etag in [tag.strip() for tag in if_none_match.split(",")]:
+            if etag in [tag.strip() for tag in if_none_match.split(",")]:
                 self.send_response(304)
                 self.send_header("Cache-Control", "no-cache")
-                self.send_header("ETag", encoded.etag)
+                self.send_header("ETag", etag)
+                if encoded.gz is not None:
+                    self.send_header("Vary", "Accept-Encoding")
                 self._finish_headers(b"", csp=True, send_body=False)
                 return
             # Revalida a cada uso: um deploy novo aparece na hora; sem mudanca, vem 304.
-            self._send_encoded(200, mime, encoded, "no-cache", etag=True)
+            self._send_encoded(200, mime, encoded, "no-cache", etag=True, use_gzip=use_gzip)
 
         def _send_encoded(
             self,
@@ -673,15 +704,17 @@ def create_server(
             cache_control: str,
             *,
             etag: bool = False,
+            use_gzip: bool | None = None,
         ) -> None:
-            use_gzip = encoded.gz is not None and accepts_gzip(
-                self.headers.get("Accept-Encoding", "")
-            )
+            if use_gzip is None:
+                use_gzip = encoded.gz is not None and accepts_gzip(
+                    self.headers.get("Accept-Encoding", "")
+                )
             self.send_response(status)
             self.send_header("Content-Type", f"{mime}; charset=utf-8")
             self.send_header("Cache-Control", cache_control)
             if etag:
-                self.send_header("ETag", encoded.etag)
+                self.send_header("ETag", encoded.etag_for(use_gzip))
             if encoded.gz is not None:
                 self.send_header("Vary", "Accept-Encoding")
             if use_gzip:
