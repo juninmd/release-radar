@@ -130,9 +130,44 @@ def test_accepts_gzip_honours_quality_zero() -> None:
     assert accepts_gzip("gzip, deflate, br")
     assert accepts_gzip("br;q=1.0, gzip;q=0.8")
     assert accepts_gzip("*")
+    assert accepts_gzip("br;q=1.0, *;q=0.5")
     assert not accepts_gzip("gzip;q=0")
+    assert not accepts_gzip("gzip;q=0.0")
+    assert not accepts_gzip("gzip;q=0, *;q=1")
+    assert not accepts_gzip("*;q=1, gzip;q=0")
+    assert not accepts_gzip("gzip;q=invalido")
     assert not accepts_gzip("identity")
     assert not accepts_gzip("")
+
+
+def test_static_etag_differs_per_encoding_and_304_keeps_vary() -> None:
+    server = create_server("", port=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        url = f"http://127.0.0.1:{server.server_port}/app.js"
+        plain = httpx.get(url, headers={"Accept-Encoding": "identity"}, timeout=5)
+        packed = httpx.get(url, headers={"Accept-Encoding": "gzip"}, timeout=5)
+        assert plain.headers["etag"] != packed.headers["etag"]
+        cached = httpx.get(
+            url,
+            headers={"Accept-Encoding": "gzip", "If-None-Match": packed.headers["etag"]},
+            timeout=5,
+        )
+        assert cached.status_code == 304
+        assert cached.headers["vary"] == "Accept-Encoding"
+        assert cached.headers["etag"] == packed.headers["etag"]
+        stale = httpx.get(
+            url,
+            headers={"Accept-Encoding": "gzip", "If-None-Match": plain.headers["etag"]},
+            timeout=5,
+        )
+        assert stale.status_code == 200
+        assert stale.headers["content-encoding"] == "gzip"
+    finally:
+        server.shutdown()
+        thread.join(timeout=5)
+        server.server_close()
 
 
 def test_panel_import_does_not_load_the_llm_telegram_or_youtube_sdks() -> None:

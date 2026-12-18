@@ -1,3 +1,8 @@
+from __future__ import annotations
+
+import html
+import re
+
 from release_radar.models import HypeSignals, ReleaseAnalysis, ReleaseCandidate
 from release_radar.telegram_bot import format_caption, format_message
 
@@ -71,6 +76,46 @@ def test_article_message_has_article_link_without_video_sections() -> None:
     assert "Abrir artigo" in text
     assert "Leitura do trailer" not in text
     assert "Resumo transcrito" not in text
+
+
+def test_caption_clips_fields_before_escaping_instead_of_cutting_html() -> None:
+    candidate = ReleaseCandidate(
+        external_id="abc",
+        title="Trailer X",
+        url="https://youtu.be/abc",
+        channel="Canal & <b>parceiro</b>" * 20,
+        category="movies",
+        duration=90,
+        upload_date=None,
+        thumbnail="https://example.test/capa.jpg",
+    )
+    analysis = ReleaseAnalysis(
+        is_release_signal=True,
+        category="movies",
+        title="A <b>extremamente</b> longa " * 100,
+        original_title="Longa",
+        release_window="Fevereiro de 2027 & depois" * 10,
+        platforms=[],
+        genres=[],
+        synopsis="Sinopse",
+        trailer_reading="",
+        transcript_summary="",
+        why_it_matters="Importa",
+        audience="Fans",
+        confidence=0.9,
+    )
+
+    caption = format_caption(candidate, analysis)
+
+    assert caption.count("<b>") == caption.count("</b>")
+    assert caption.count("<a ") == caption.count("</a>")
+    assert caption.endswith("</a>")
+    assert "&amp;" in caption and "&lt;" in caption
+    assert "…" in caption
+    visible = re.sub(r"<[^>]+>", "", html.unescape(caption))
+    assert len(visible) <= 1024
+    # O texto cortado nao pode deixar entidade/tag pela metade.
+    assert not re.search(r"&[a-z]+$|</?[a-z]+[^>]*$", caption)
 
 
 def test_video_message_names_what_kind_of_video_it_is() -> None:
