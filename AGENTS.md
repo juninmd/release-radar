@@ -23,7 +23,7 @@ Release radar bot for upcoming releases (movies, series, games, anime): it colle
 - `frontend/`: web panel source (TypeScript, vitest)
 - `desktop/`: Tauri widget (React, Bun, Rust)
 - `docs/FONTES.md`: how to add a new source
-- `.github/workflows/`: `build.yml`, `desktop.yml`, `docker.yml`, `validate.yml`, `security.yml`
+- `.github/workflows/`: `build.yml`, `desktop.yml`, `docker.yml`, `validate.yml`, `security.yml`, `sast.yml`
 
 ## Conventions
 - Never commit `.env`, tokens or keys. Docs name variables only.
@@ -36,8 +36,8 @@ Release radar bot for upcoming releases (movies, series, games, anime): it colle
 ## CI gates
 - `build.yml`: ruff, mypy, frontend (`npm run check`), `app.js` up to date, pytest, `uv build`
 - `desktop.yml`: lint, bun test, cargo fmt, clippy, test
-- `validate.yml` and `security.yml`: reusable workflows from `juninmd/base-actions`
-- `docker.yml`: publishes the image
+- `validate.yml`, `security.yml` and `sast.yml`: reusable workflows from `juninmd/base-actions`
+- `docker.yml`: builds and publishes the image via reusable workflow
 
 <!-- base-actions-main-policy -->
 ## GitHub Actions — padrão obrigatório (@main)

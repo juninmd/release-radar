@@ -347,8 +347,7 @@ externas ou o Telegram.
 | `validate.yml` (Validate) | PR e push em `main` | validação padrão do reusable `juninmd/base-actions` |
 | `security.yml` (Security Scan) | push em `main`, semanal, manual | varredura de segurança do reusable `juninmd/base-actions` |
 | `sast.yml` (SAST) | push em `main`/`master`, manual | Semgrep via reusable; hoje só reporta (`fail-semgrep: false`) |
-| `docker.yml` (Build and Push Docker Image) | push em `main`, manual | build e publicação da imagem via reusable, depois do Build |
-| `dependabot-auto-merge.yml` | PRs do Dependabot | auto-merge quando todos os checks passam |
+| `docker.yml` (Build and Push Docker Image) | push em `main`, manual | build e publicação da imagem via reusable |
 
 ## Estrutura
 
