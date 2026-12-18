@@ -15,7 +15,6 @@ repositório (GitHub Private Vulnerability Reporting). Respondemos assim que pos
 - Painel em `127.0.0.1` por padrão; `/api/run` e `/api/settings` exigem
   `RELEASE_RADAR_API_TOKEN` fora de localhost.
 - Cabeçalhos de segurança e CSP restritiva; erros genéricos na API (sem vazar conexão).
-- Dependabot semanal (pip, npm, cargo e GitHub Actions).
 
 ## Ao hospedar sua instância
 
