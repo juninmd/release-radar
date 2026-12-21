@@ -347,7 +347,15 @@ externas ou o Telegram.
 | `validate.yml` (Validate) | PR e push em `main` | validação padrão do reusable `juninmd/base-actions` |
 | `security.yml` (Security Scan) | push em `main`, semanal, manual | varredura de segurança do reusable `juninmd/base-actions` |
 | `sast.yml` (SAST) | push em `main`/`master`, manual | Semgrep via reusable; hoje só reporta (`fail-semgrep: false`) |
+| `comments-scan.yml` (Comments Scan) | `issue_comment`, `issues`, `pull_request_review`, `pull_request_review_comment`, manual | varredura de segredos em issues, PRs, reviews e comentários via reusable `juninmd/base-actions` (sem cron próprio) |
 | `docker.yml` (Build and Push Docker Image) | push em `main`, manual | build e publicação da imagem via reusable |
+
+Todos os workflows usam `permissions:` explícitas de menor privilégio, fixam actions de terceiros
+por SHA de commit de 40 caracteres e referenciam os reusables internos do `juninmd/base-actions`
+via `@main`; fluxos com `pull_request` têm `concurrency` com cancelamento. Este repositório não
+publica releases próprias (sem tags/releases e sem `release-drafter.yml`), então os guardrails de
+release-drafter/release não se aplicam; `validate`, `security`, `sast` e `comments-scan` cobrem os
+guardrails de CI e segurança.
 
 ## Estrutura
 
