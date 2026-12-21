@@ -11,7 +11,8 @@ Uso (da raiz do repositório):
 Depois aponte o app em Ajustes → Conexão e app para http://127.0.0.1:8765.
 
 As miniaturas apontam para picsum.photos só para exercitar o carregamento de
-imagem; sem internet o cartão cai no marcador de radar.
+imagem; sem internet o cartão cai no marcador de radar. Quatro itens trazem os sinais de
+hype da análise e dois não, para mostrar os dois jeitos do "Por que hype".
 """
 
 from __future__ import annotations
@@ -46,6 +47,14 @@ FIXTURES = [
             "release_date": "2027-03-19",
             "why_it_matters": "Franquia premiada e um dos trailers mais aguardados do ano.",
             "platforms": ["Cinema"],
+            "content_type": "trailer",
+            "hype": {
+                "fanbase": 9,
+                "buzz": 8,
+                "track_record": 9,
+                "pedigree": 9,
+                "rationale": "Os dois primeiros filmes foram sucesso de público e crítica.",
+            },
         },
     },
     {
@@ -61,6 +70,8 @@ FIXTURES = [
             "release_status": "upcoming",
             "release_date": "2027-06-27",
             "platforms": ["Netflix"],
+            "content_type": "teaser",
+            "hype": {"fanbase": 9, "buzz": 7, "track_record": 8, "pedigree": 6},
         },
     },
     {
@@ -91,6 +102,13 @@ FIXTURES = [
             "release_status": "upcoming",
             "release_date": "2027-01-15",
             "platforms": ["PC", "Switch"],
+            "hype": {
+                "fanbase": 8,
+                "buzz": 10,
+                "track_record": 8,
+                "pedigree": 7,
+                "rationale": "Uma das sequências mais pedidas pelos fãs de metroidvania.",
+            },
         },
     },
     {
@@ -106,6 +124,7 @@ FIXTURES = [
             "release_status": "upcoming",
             "release_date": "2027-10-03",
             "platforms": ["Crunchyroll"],
+            "hype": {"fanbase": 8, "buzz": 6, "track_record": 9, "pedigree": 7},
         },
     },
     {

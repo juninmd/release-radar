@@ -92,6 +92,42 @@ def test_ics_lines_are_folded_at_75_octets() -> None:
     assert text.startswith("BEGIN:VCALENDAR\r\n") and text.endswith("END:VCALENDAR\r\n")
 
 
+def test_feed_uid_matches_the_panel_download() -> None:
+    """frontend/src/app.ts calendarUid(): mesmo evento nos dois caminhos, sem duplicar."""
+    text = build_calendar(
+        [
+            {
+                "id": "steam:123/x y",
+                "title": "T",
+                "availability": "upcoming",
+                "release_date": "2099-01-01",
+            }
+        ],
+        today=date(2026, 1, 1),
+    )
+    assert "UID:steam-123-x-y@release-radar\r\n" in text
+
+
+def test_head_works_like_get_without_body(api, postgres_dsn) -> None:  # noqa: F811
+    base, _headers = api
+    seed(postgres_dsn, "1", "A Última Cidade", "2099-01-10")
+    for path in ("/", "/healthz", "/api/health", "/api/releases", "/api/calendar.ics"):
+        get = httpx.get(f"{base}{path}", headers={"Accept-Encoding": "identity"})
+        head = httpx.head(f"{base}{path}", headers={"Accept-Encoding": "identity"})
+        assert head.status_code == 200, path
+        assert head.content == b"", path
+        assert head.headers["content-type"] == get.headers["content-type"], path
+        assert head.headers["content-length"] == str(len(get.content)), path
+
+
+def test_unknown_api_route_answers_json(api) -> None:  # noqa: F811
+    base, _headers = api
+    response = httpx.get(f"{base}/api/nao-existe")
+    assert response.status_code == 404
+    assert response.json() == {"error": "Rota nao encontrada."}
+    assert httpx.get(f"{base}/nao-existe").status_code == 404
+
+
 def test_runs_and_deliveries_require_the_token(api, postgres_dsn) -> None:  # noqa: F811
     base, headers = api
     for path in ("/api/runs", "/api/deliveries"):

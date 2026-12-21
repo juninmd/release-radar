@@ -60,8 +60,9 @@ def main() -> None:
         return
 
     if args.command != "run":
-        parser.print_help()
-        return
+        # Sem subcomando e uso incorreto: o agendador nao pode tratar como rodada feita.
+        parser.print_help(sys.stderr)
+        sys.exit(2)
 
     settings = get_settings()
     configure_logging(verbose=args.verbose, json_logs=settings.json_logs)
@@ -79,8 +80,13 @@ def main() -> None:
 
 
 def run_exit_code(stats: RunStats) -> int:
-    """1 quando a rodada terminou com falhas ou foi interrompida, para o agendador alertar."""
-    return 1 if stats.failed or stats.aborted or stats.delivery_failed else 0
+    """1 quando a rodada terminou com falhas ou foi interrompida, para o agendador alertar.
+
+    Todas as fontes falhando (sem rede, DNS ou bloqueio) tambem conta: a rodada "vazia"
+    pareceria um dia sem novidades e o agendador nunca alertaria.
+    """
+    all_sources_failed = stats.discovered == 0 and bool(stats.source_errors)
+    return 1 if stats.failed or stats.aborted or stats.delivery_failed or all_sources_failed else 0
 
 
 def print_table(stats: RunStats, dry_run: bool) -> None:

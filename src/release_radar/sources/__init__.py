@@ -65,7 +65,9 @@ def discover_extra_sources(
             try:
                 found = future.result()
             except Exception as exc:
-                logger.error("Source %s failed", name, exc_info=exc)
+                # Uma linha por fonte; o traceback so com --verbose (DEBUG).
+                logger.error("Source %s failed: %s", name, " ".join(str(exc).split())[:240])
+                logger.debug("Source %s failed", name, exc_info=exc)
                 if on_error:
                     on_error(name, exc)
                 continue

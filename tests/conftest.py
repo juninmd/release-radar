@@ -34,6 +34,21 @@ def offline_public_dns(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(socket, "getaddrinfo", fake_getaddrinfo)
 
 
+@pytest.fixture(autouse=True)
+def no_real_youtube(monkeypatch: pytest.MonkeyPatch) -> None:
+    """yt-dlp fala com o YouTube por conta propria (sem httpx nem o DNS falso acima).
+
+    Um teste que dispare uma rodada com os canais padrao falha aqui, em vez de baixar
+    paginas reais do YouTube em segundo plano. Quem precisa do yt-dlp substitui
+    `release_radar.youtube._yt_dlp` com um dublê.
+    """
+
+    def blocked() -> object:
+        raise RuntimeError("teste tentou usar o yt-dlp de verdade; desligue youtube_sources")
+
+    monkeypatch.setattr("release_radar.youtube._yt_dlp", blocked)
+
+
 def _is_ip(value: str) -> bool:
     try:
         ipaddress.ip_address(value)
