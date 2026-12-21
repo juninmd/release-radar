@@ -150,8 +150,8 @@ alertar, inclusive com `--json` (o JSON é impresso antes de sair):
 | Código | Quando |
 |---|---|
 | `0` | Rodada concluída sem falhas |
-| `1` | Rodada concluída com falhas de processamento ou de entrega, ou interrompida (`aborted`) |
-| `2` | Erro de configuração ou PostgreSQL fora do ar (mensagem curta, sem traceback) |
+| `1` | Rodada concluída com falhas de processamento ou de entrega, interrompida (`aborted`), ou com todas as fontes falhando (nenhum link encontrado e `source_errors` preenchido) |
+| `2` | Erro de configuração, PostgreSQL fora do ar (mensagem curta, sem traceback) ou nenhum subcomando |
 
 ### Publicar no Telegram
 

@@ -103,3 +103,49 @@ def test_public_settings_hides_secrets_and_marks_overrides() -> None:
     assert payload["overridden"] == ["source_limit"]
     assert "llm_api_key" not in payload["values"]
     assert "segredo" not in str(payload)
+
+
+def test_defaults_pass_the_api_validation() -> None:
+    """O que o painel mostra como padrao precisa poder ser salvo de volta sem erro."""
+    defaults = _settings()
+    for field in ("youtube_sources", "rss_sources", "steam_country", "steam_language"):
+        coerce(field, getattr(defaults, field))
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "movies|not a channel",
+        "movies|https://evil.example/x",
+        "movies|@a/../../x",
+        "filmes|@KinoCheck",
+        "movie|@KinoCheck",
+    ],
+)
+def test_coerce_rejects_invalid_channels_and_categories(value: str) -> None:
+    with pytest.raises(ValueError):
+        coerce("youtube_sources", value)
+
+
+def test_coerce_accepts_channel_forms() -> None:
+    value = "movies|@KinoCheck, anime|channel/UCbMlnhXoVHsAhHtNwWGWiAQ, games|user/IGN"
+    assert coerce("youtube_sources", value) == value
+
+
+def test_rss_category_typo_is_rejected() -> None:
+    with pytest.raises(ValueError, match="categoria"):
+        coerce("rss_sources", "jogos|https://blog.playstation.com/feed/")
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("steam_country", "<script>"), ("steam_country", "bra"), ("steam_language", "pt br")],
+)
+def test_coerce_rejects_bad_steam_locale(field: str, value: str) -> None:
+    with pytest.raises(ValueError):
+        coerce(field, value)
+
+
+def test_coerce_normalizes_steam_locale() -> None:
+    assert coerce("steam_country", " BR ") == "br"
+    assert coerce("steam_language", "Portuguese") == "portuguese"

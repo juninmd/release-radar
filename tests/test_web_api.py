@@ -12,24 +12,30 @@ from release_radar.db import init_db
 from release_radar.web import create_server
 
 TOKEN = "s3cret-token"
+# Uma rodada disparada pela API usa estas fontes: todas desligadas, nada sai para a rede.
+OFFLINE_SOURCES = {
+    "youtube_sources": "",
+    "rss_sources": "",
+    "steam_enabled": False,
+    "kitsu_enabled": False,
+    "anilist_enabled": False,
+    "jikan_enabled": False,
+    "tvmaze_enabled": False,
+    "wikidata_enabled": False,
+    "telegram_bot_token": "",
+    "telegram_chat_id": "",
+    "llm_api_key": "",
+}
+
+
+def offline_settings(**overrides: object) -> Settings:
+    return Settings(_env_file=None, **{**OFFLINE_SOURCES, **overrides})
 
 
 @pytest.fixture
 def api(postgres_dsn: str) -> Iterator[tuple[str, dict]]:
     init_db(postgres_dsn)
-    settings = Settings(
-        _env_file=None,
-        youtube_sources="",
-        rss_sources="",
-        steam_enabled=False,
-        kitsu_enabled=False,
-        anilist_enabled=False,
-        jikan_enabled=False,
-        tvmaze_enabled=False,
-        telegram_bot_token="",
-        telegram_chat_id="",
-        llm_api_key="",
-    )
+    settings = offline_settings()
     server = create_server(postgres_dsn, port=0, settings=settings, token=TOKEN)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -46,7 +52,7 @@ def open_api(postgres_dsn: str) -> Iterator[str]:
     """Sem token e sem permissão explícita: escrita deve ser recusada."""
     init_db(postgres_dsn)
     server = create_server(
-        postgres_dsn, port=0, settings=Settings(_env_file=None), allow_anonymous_writes=False
+        postgres_dsn, port=0, settings=offline_settings(), allow_anonymous_writes=False
     )
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -61,7 +67,7 @@ def open_api(postgres_dsn: str) -> Iterator[str]:
 @pytest.fixture
 def anon_api(postgres_dsn: str) -> Iterator[tuple[str, int]]:
     init_db(postgres_dsn)
-    settings = Settings(_env_file=None)
+    settings = offline_settings()
     server = create_server(postgres_dsn, port=0, settings=settings, allow_anonymous_writes=True)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -304,9 +310,9 @@ def test_public_routes_allow_any_host(anon_api) -> None:
 
 def test_release_radar_allowed_hosts_setting(postgres_dsn: str) -> None:
     init_db(postgres_dsn)
-    settings = Settings(
-        _env_file=None, release_radar_allowed_hosts="panel.example.test, custom.local"
-    )
+    # A rodada aceita abaixo roda de verdade em segundo plano: sem fontes desligadas ela
+    # buscava YouTube, RSS e Steam reais durante o resto da suite.
+    settings = offline_settings(release_radar_allowed_hosts="panel.example.test, custom.local")
     server = create_server(postgres_dsn, port=0, settings=settings, allow_anonymous_writes=True)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -420,7 +426,7 @@ def test_write_routes_rate_limiting(postgres_dsn: str) -> None:
     server = create_server(
         postgres_dsn,
         port=0,
-        settings=Settings(_env_file=None),
+        settings=offline_settings(),
         allow_anonymous_writes=True,
         write_rate_burst=10,
         write_rate_per_second=0.1,

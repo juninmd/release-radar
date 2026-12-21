@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   buildItemIcs,
+  calendarUid,
   createApp,
+  foldIcsLine,
   groupAgenda,
   hypeSignalRows,
   makeCard,
@@ -73,6 +75,18 @@ describe("hype", () => {
     expect(rows.querySelectorAll(".signal")).toHaveLength(4);
     expect(rows.textContent).toContain("Franquia grande.");
     expect(hypeSignalRows(items[2]!, document)).toBeNull();
+  });
+});
+
+describe("hype without signals", () => {
+  it("explains the score instead of four empty bars", () => {
+    const rows = hypeSignalRows(
+      { ...items[0]!, hype_signals: { fanbase: 0, buzz: 0, track_record: 0, pedigree: 0 }, hype_rationale: "" },
+      document,
+    )!;
+    expect(rows.querySelectorAll(".signal")).toHaveLength(0);
+    expect(rows.textContent).toContain("Por que hype 87");
+    expect(rows.textContent).toContain("proximidade da estreia");
   });
 });
 
@@ -149,6 +163,30 @@ describe("agenda", () => {
     expect(ics).toContain("DTSTAMP:20261214T100000Z");
   });
 
+  it("uses the same UID and summary as the /api/calendar.ics feed", () => {
+    const ics = buildItemIcs(
+      { ...items[0]!, id: "steam:123/x y", why_it_matters: "Vale a pena." },
+      "2027-01-22",
+    );
+    // src/release_radar/ics.py calendar_uid(): baixar e assinar nao duplica o evento.
+    expect(calendarUid({ id: "steam:123/x y", url: "" })).toBe("steam-123-x-y@release-radar");
+    expect(ics).toContain("UID:steam-123-x-y@release-radar\r\n");
+    expect(ics).toContain("SUMMARY:Filme: Fronteira de Órion\r\n");
+    expect(ics).toContain("Vale a pena.");
+  });
+
+  it("folds long lines at 75 octets without splitting UTF-8", () => {
+    const encoder = new TextEncoder();
+    const folded = foldIcsLine("DESCRIPTION:" + "é".repeat(80));
+    const chunks = folded.split("\r\n");
+    expect(chunks.length).toBeGreaterThan(1);
+    for (const chunk of chunks) expect(encoder.encode(chunk).length).toBeLessThanOrEqual(75);
+    expect(chunks.slice(1).every((chunk) => chunk.startsWith(" "))).toBe(true);
+    expect(chunks.map((c, i) => (i ? c.slice(1) : c)).join("")).toBe(
+      "DESCRIPTION:" + "é".repeat(80),
+    );
+  });
+
   it("switches between list and agenda views", async () => {
     document.body.innerHTML = `
       <p id="result-count"></p>
@@ -181,6 +219,10 @@ describe("status", () => {
       "2 publicados · 9 analisados · 1 falhas",
     );
     expect(runSummary({ aborted: "llm_unavailable" })).toBe("Interrompida (llm_unavailable)");
+    // Sem rede: nenhuma fonte respondeu, e isso precisa aparecer no resumo.
+    expect(runSummary({ posted: 0, analyzed: 0, source_errors: { steam: 1, "@IGN": 1 } })).toBe(
+      "0 publicados · 0 analisados · 2 fontes falharam",
+    );
     const target = document.createElement("div");
     const onRetry = vi.fn();
     renderOps(

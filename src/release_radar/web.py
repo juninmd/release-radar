@@ -463,6 +463,10 @@ def create_server(
             parts = urlsplit(self.path)
             path = parts.path
             self.extra_headers: dict[str, str] = {}
+            # HEAD e o GET sem corpo (RFC 9110): monitores de uptime e apps de agenda o usam.
+            self.head_only = method == "HEAD"
+            if self.head_only:
+                method = "GET"
             try:
                 if method in {"PUT", "POST"} or path in PRIVATE_ROUTES:
                     self._require_trusted_host()
@@ -504,6 +508,8 @@ def create_server(
                         )
                 elif method == "GET" and path in FILES:
                     self._send_file(path)
+                elif path.startswith("/api/"):
+                    self._json(404, {"error": "Rota nao encontrada."})
                 else:
                     self._error(404)
             except ApiError as err:
@@ -746,7 +752,7 @@ def create_server(
             if send_body:
                 self.send_header("Content-Length", str(len(body)))
             self.end_headers()
-            if send_body:
+            if send_body and not getattr(self, "head_only", False):
                 self.wfile.write(body)
 
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002

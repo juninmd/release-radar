@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import hashlib
+import re
 from collections.abc import Iterable
 from datetime import UTC, date, datetime, timedelta
 
@@ -37,6 +37,12 @@ def fold(line: str) -> str:
     return "\r\n ".join(out)
 
 
+def calendar_uid(item: dict) -> str:
+    """O mesmo UID do "+ Calendario" do painel: baixar o evento e assinar nao duplica."""
+    raw = str(item.get("id") or item.get("url") or "")
+    return f"{re.sub(r'[^A-Za-z0-9._-]', '-', raw)}@release-radar"
+
+
 def premiere_day(item: dict, today: date) -> date | None:
     """So estreias futuras com dia exato; janela vaga ("2027") nao vira evento."""
     if item.get("availability") != "upcoming":
@@ -66,7 +72,7 @@ def build_calendar(
         day = premiere_day(item, today)
         if day is None:
             continue
-        uid = hashlib.sha256(str(item.get("id") or item.get("url")).encode()).hexdigest()[:24]
+        uid = calendar_uid(item)
         label = CATEGORY_LABELS.get(str(item.get("category")), "Estreia")
         title = str(item.get("title") or "Estreia")
         description = "\n\n".join(
@@ -76,7 +82,7 @@ def build_calendar(
         )
         lines += [
             "BEGIN:VEVENT",
-            f"UID:{uid}@release-radar",
+            f"UID:{uid}",
             f"DTSTAMP:{stamp}",
             f"DTSTART;VALUE=DATE:{day:%Y%m%d}",
             f"DTEND;VALUE=DATE:{day + timedelta(days=1):%Y%m%d}",

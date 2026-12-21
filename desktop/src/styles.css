@@ -256,6 +256,12 @@ body {
   scrollbar-color: var(--line) transparent;
 }
 
+/* A rolagem e do .content: os filhos mantem a altura natural. Sem isto o flex encolhia a
+   barra de status ate o botao Atualizar ficar escondido atras do primeiro cartao. */
+.content > * {
+  flex-shrink: 0;
+}
+
 .content::-webkit-scrollbar,
 .overlay-body::-webkit-scrollbar {
   width: 8px;

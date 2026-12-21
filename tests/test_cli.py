@@ -85,6 +85,10 @@ def test_json_stdout_stays_parseable_with_real_pipeline_logs(postgres_dsn: str) 
         (RunStats(aborted="llm_unavailable"), 1),
         (RunStats(failed=2), 1),
         (RunStats(delivery_failed=1), 1),
+        # Todas as fontes falharam (sem rede): nao pode parecer um dia sem novidades.
+        (RunStats(source_errors={"steam": 1, "@IGN": 1}), 1),
+        # Uma fonte falhou, mas as outras trouxeram links: segue 0 (a tela de status avisa).
+        (RunStats(discovered=3, source_errors={"steam": 1}), 0),
     ],
 )
 @pytest.mark.parametrize("as_json", [False, True])

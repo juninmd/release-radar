@@ -265,6 +265,36 @@ function icsText(value: string): string {
     .replace(/\r?\n/g, "\\n");
 }
 
+const icsCategoryLabels: Record<Category, string> = {
+  movies: "Filme",
+  series: "Série",
+  games: "Jogo",
+  anime: "Anime",
+};
+
+/** Mesmo UID do feed /api/calendar.ics: baixar o evento e assinar a agenda nao duplica. */
+export function calendarUid(item: Pick<ReleaseItem, "id" | "url">): string {
+  return `${(item.id || item.url).replace(/[^A-Za-z0-9._-]/g, "-")}@release-radar`;
+}
+
+/** RFC 5545: linhas de ate 75 octetos, sem partir um caractere UTF-8 ao meio. */
+export function foldIcsLine(line: string): string {
+  const encoder = new TextEncoder();
+  const out: string[] = [];
+  let current = "";
+  for (const char of line) {
+    const limit = out.length ? 74 : 75;
+    if (encoder.encode(current + char).length > limit) {
+      out.push(current);
+      current = char;
+    } else {
+      current += char;
+    }
+  }
+  out.push(current);
+  return out.join("\r\n ");
+}
+
 /** Um evento de dia inteiro, com lembrete na vespera, para "Adicionar ao calendario". */
 export function buildItemIcs(item: ReleaseItem, day: string, now: Date = new Date()): string {
   const compact = day.replace(/-/g, "");
@@ -272,20 +302,20 @@ export function buildItemIcs(item: ReleaseItem, day: string, now: Date = new Dat
   next.setUTCDate(next.getUTCDate() + 1);
   const end = next.toISOString().slice(0, 10).replace(/-/g, "");
   const stamp = now.toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
-  const uid = `${(item.id || item.url).replace(/[^A-Za-z0-9._-]/g, "-")}@release-radar`;
   const lines = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
     "PRODID:-//Release Radar//Agenda de estreias//PT-BR",
     "BEGIN:VEVENT",
-    `UID:${uid}`,
+    `UID:${calendarUid(item)}`,
     `DTSTAMP:${stamp}`,
     `DTSTART;VALUE=DATE:${compact}`,
     `DTEND;VALUE=DATE:${end}`,
-    `SUMMARY:${icsText(`Estreia: ${item.title}`)}`,
+    `SUMMARY:${icsText(`${isCategory(item.category) ? icsCategoryLabels[item.category] : "Estreia"}: ${item.title}`)}`,
     "TRANSP:TRANSPARENT",
   ];
-  if (item.summary) lines.push(`DESCRIPTION:${icsText(item.summary)}`);
+  const description = [item.summary, item.why_it_matters].filter(Boolean).join("\n\n");
+  if (description) lines.push(`DESCRIPTION:${icsText(description)}`);
   const url = safeUrl(item.url);
   if (url) lines.push(`URL:${icsText(url)}`);
   lines.push(
@@ -297,7 +327,7 @@ export function buildItemIcs(item: ReleaseItem, day: string, now: Date = new Dat
     "END:VEVENT",
     "END:VCALENDAR",
   );
-  return lines.join("\r\n") + "\r\n";
+  return lines.map(foldIcsLine).join("\r\n") + "\r\n";
 }
 
 export function filterItems(items: readonly ReleaseItem[], filters: FilterState): ReleaseItem[] {
@@ -506,7 +536,18 @@ export function hypeSignalRows(item: ReleaseItem, doc: Document = document): HTM
   const heading = doc.createElement("h4");
   heading.textContent = `Por que hype ${hype}`;
   section.append(heading);
-  for (const key of Object.keys(hypeSignalLabels) as HypeSignal[]) {
+  const keys = Object.keys(hypeSignalLabels) as HypeSignal[];
+  // Sem LLM (heuristico) os quatro sinais vem zerados: quatro barras vazias nao explicam
+  // nada, entao diz de onde veio a nota.
+  if (keys.every((key) => !(Number(signals[key] ?? 0) > 0))) {
+    const note = doc.createElement("p");
+    note.textContent =
+      item.hype_rationale ||
+      "A análise não avaliou base de fãs, buzz, histórico nem pedigree; a nota vem do tipo de anúncio e da proximidade da estreia.";
+    section.append(note);
+    return section;
+  }
+  for (const key of keys) {
     const raw = Number(signals[key] ?? 0);
     const value = Number.isFinite(raw) ? Math.max(0, Math.min(10, Math.round(raw))) : 0;
     const row = doc.createElement("div");
@@ -821,6 +862,13 @@ export function runSummary(stats: Record<string, unknown>): string {
   if (stats.aborted) return `Interrompida (${String(stats.aborted)})`;
   const parts = [`${n("posted")} publicados`, `${n("analyzed")} analisados`];
   if (n("failed")) parts.push(`${n("failed")} falhas`);
+  const sourceErrors =
+    stats.source_errors && typeof stats.source_errors === "object"
+      ? Object.keys(stats.source_errors).length
+      : 0;
+  if (sourceErrors) {
+    parts.push(`${sourceErrors} ${sourceErrors === 1 ? "fonte falhou" : "fontes falharam"}`);
+  }
   if (n("delivery_pending")) parts.push(`${n("delivery_pending")} na fila`);
   return parts.join(" · ");
 }

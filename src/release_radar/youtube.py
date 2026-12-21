@@ -13,6 +13,43 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+class _YtDlpLogger:
+    """Mensagens do yt-dlp vao para o log em DEBUG.
+
+    Sem isto o yt-dlp imprime cada erro direto no stderr, alem do nosso log: sem rede, uma
+    rodada com 30 canais despejava milhares de linhas. O erro relevante ja e registrado
+    (uma linha) por quem chamou.
+    """
+
+    def debug(self, msg: str) -> None:
+        logger.debug("yt-dlp: %s", msg)
+
+    def info(self, msg: str) -> None:
+        logger.debug("yt-dlp: %s", msg)
+
+    def warning(self, msg: str) -> None:
+        logger.debug("yt-dlp: %s", msg)
+
+    def error(self, msg: str) -> None:
+        logger.debug("yt-dlp: %s", msg)
+
+
+YT_DLP_LOGGER = _YtDlpLogger()
+
+
+def _log_failure(message: str, target: str, exc: Exception) -> None:
+    """Uma linha por falha; o traceback completo so com --verbose (DEBUG)."""
+    logger.warning("%s %s: %s", message, target, _short_error(exc))
+    logger.debug("%s %s", message, target, exc_info=exc)
+
+
+def _short_error(exc: Exception) -> str:
+    text = " ".join(str(exc).split())
+    # O yt-dlp prefixa "ERROR: [youtube:tab] @canal/videos:" e sufixa um pedido de bug report.
+    text = text.removeprefix("ERROR: ").split("; please report this issue", 1)[0]
+    return text[:240] or type(exc).__name__
+
+
 def get_channel_candidates(
     category: str,
     channel: str,
@@ -28,13 +65,14 @@ def get_channel_candidates(
         "flat_playlist": True,
         "extract_flat": True,
         "playlistend": limit * 3,
+        "logger": YT_DLP_LOGGER,
         **(extra_opts or {}),
     }
     try:
         with _yt_dlp().YoutubeDL(opts) as ydl:
             info = ydl.extract_info(url, download=False)
     except Exception as exc:
-        logger.exception("Failed to fetch channel %s", channel)
+        _log_failure("Failed to fetch channel", channel, exc)
         if on_error:
             on_error(channel, exc)
         return []
@@ -79,13 +117,14 @@ def enrich_candidate(
         "quiet": True,
         "no_warnings": True,
         "skip_download": True,
+        "logger": YT_DLP_LOGGER,
         **(extra_opts or {}),
     }
     try:
         with _yt_dlp().YoutubeDL(opts) as ydl:
             info = ydl.extract_info(candidate.url, download=False)
-    except Exception:
-        logger.exception("Failed to enrich video %s", candidate.external_id)
+    except Exception as exc:
+        _log_failure("Failed to enrich video", candidate.external_id, exc)
         return candidate
 
     description = str(info.get("description") or "")
@@ -115,6 +154,7 @@ def download_audio(
         "no_warnings": True,
         "postprocessors": [{"key": "FFmpegExtractAudio", "preferredcodec": "wav"}],
         "postprocessor_args": {"ffmpeg": ["-ar", "16000", "-ac", "1"]},
+        "logger": YT_DLP_LOGGER,
         **(extra_opts or {}),
     }
     with _yt_dlp().YoutubeDL(opts) as ydl:
