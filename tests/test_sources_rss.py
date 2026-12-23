@@ -83,6 +83,34 @@ def test_same_guid_produces_stable_id() -> None:
     assert first.external_id == second.external_id
 
 
+def _feed_with_guid(link: str) -> str:
+    return f"""<?xml version="1.0"?><rss version="2.0"><channel><title>Site</title>
+<item><title>Trailer</title><link>{link}</link><guid isPermaLink="false">12345</guid></item>
+</channel></rss>"""
+
+
+def test_non_permalink_guid_is_scoped_to_its_feed() -> None:
+    # Dois sites com o mesmo guid "12345" sao itens diferentes; antes o segundo
+    # ganhava o mesmo external_id e era descartado pelo ON CONFLICT DO NOTHING.
+    with client_for(_feed_with_guid("https://a.test/trailer")) as client:
+        first = fetch_rss(client, "https://a.test/feed", category="games", limit=10)[0]
+    with client_for(_feed_with_guid("https://b.test/trailer")) as client:
+        second = fetch_rss(client, "https://b.test/feed", category="games", limit=10)[0]
+
+    assert first.external_id != second.external_id
+
+
+def test_permalink_guid_keeps_feed_independent_id() -> None:
+    # guid http(s) ja e global: o id nao muda (itens gravados nao voltam a ser postados).
+    xml = RSS_2_0
+    with client_for(xml) as client:
+        first = fetch_rss(client, "https://feed-a", category="games", limit=10)[0]
+    with client_for(xml) as client:
+        second = fetch_rss(client, "https://feed-b", category="games", limit=10)[0]
+
+    assert first.external_id == second.external_id
+
+
 DATES = """<?xml version="1.0"?>
 <rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/"><channel><title>Datas</title>
 <item><title>A</title><link>https://d.test/a</link>
