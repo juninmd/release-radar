@@ -23,6 +23,7 @@ _MAX_DESCRIPTION = 4000
 # xml.etree expande entidades internas: um feed hostil com DTD estoura a memoria
 # do job (billion laughs). Feed legitimo nao declara DOCTYPE, entao recusamos.
 _MAX_FEED_BYTES = 8 * 1024 * 1024
+_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}")
 _MAX_REDIRECTS = 5
 
 
@@ -155,9 +156,15 @@ def _published(entry: ElementTree.Element) -> str | None:
         except (TypeError, ValueError):
             logger.debug("Unparsable pubDate: %s", raw)
     for name in ("published", "updated", "date"):
-        iso = _child_text(entry, name)
-        if len(iso) >= 10:
-            return iso[:10].replace("-", "")
+        raw = _child_text(entry, name)
+        # So o prefixo ISO vira data: "Mon, 22 Dec..." cortado em 10 dava "Mon, 22 De",
+        # que ordena antes de qualquer "2026..." e subia o item para o topo.
+        if _ISO_DATE_RE.match(raw):
+            return raw[:10].replace("-", "")
+        try:
+            return parsedate_to_datetime(raw).strftime("%Y%m%d")
+        except (TypeError, ValueError, IndexError):
+            continue
     return None
 
 
