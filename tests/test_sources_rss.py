@@ -83,6 +83,24 @@ def test_same_guid_produces_stable_id() -> None:
     assert first.external_id == second.external_id
 
 
+DATES = """<?xml version="1.0"?>
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/"><channel><title>Datas</title>
+<item><title>A</title><link>https://d.test/a</link>
+  <dc:date>Mon, 22 Dec 2026 10:00:00 GMT</dc:date></item>
+<item><title>B</title><link>https://d.test/b</link><dc:date>2026-12-21T09:00:00Z</dc:date></item>
+<item><title>C</title><link>https://d.test/c</link><dc:date>ontem</dc:date></item>
+</channel></rss>
+"""
+
+
+def test_non_iso_dates_are_parsed_or_dropped_not_truncated() -> None:
+    # "Mon, 22 De" ordenava antes de qualquer "2026..." e subia o item para o topo.
+    with client_for(DATES) as client:
+        items = fetch_rss(client, "https://d.test/feed", category="games", limit=10)
+
+    assert [i.upload_date for i in items] == ["20261222", "20261221", None]
+
+
 BILLION_LAUGHS = """<?xml version="1.0"?>
 <!DOCTYPE lolz [<!ENTITY lol "lol"><!ENTITY lol2 "&lol;&lol;&lol;&lol;">]>
 <rss version="2.0"><channel><title>x</title>
