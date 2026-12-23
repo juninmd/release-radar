@@ -39,7 +39,7 @@ def fetch_rss(
     entries = _find_all(root, ("item", "entry"))
     candidates: list[ReleaseCandidate] = []
     for entry in entries[:limit]:
-        candidate = _to_candidate(entry, feed_title, category)
+        candidate = _to_candidate(entry, feed_title, category, feed_url)
         if candidate is not None:
             candidates.append(candidate)
     return candidates
@@ -167,7 +167,7 @@ def _strip_html(value: str) -> str:
 
 
 def _to_candidate(
-    entry: ElementTree.Element, feed_title: str, category: str
+    entry: ElementTree.Element, feed_title: str, category: str, feed_url: str
 ) -> ReleaseCandidate | None:
     link = _link(entry)
     title = _child_text(entry, "title")
@@ -177,7 +177,10 @@ def _to_candidate(
         return None
     body_html = _child_text(entry, "description") or _child_text(entry, "encoded")
     summary = _child_text(entry, "summary") or _child_text(entry, "content")
-    identity = _child_text(entry, "guid") or link
+    guid = _child_text(entry, "guid")
+    # guid nao-permalink ("12345", "post-1") so e unico dentro do proprio feed: sem o
+    # feed_url no hash, dois feeds com o mesmo guid colidem e o ON CONFLICT descarta um.
+    identity = guid if _is_http_url(guid) else f"{feed_url}|{guid}" if guid else link
     return ReleaseCandidate(
         external_id=f"rss:{hashlib.sha256(identity.encode('utf-8')).hexdigest()[:24]}",
         title=_strip_html(title),
