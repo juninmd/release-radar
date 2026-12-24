@@ -234,6 +234,11 @@ verdade. As principais:
 
 Capturas com dados fictícios, geradas pela UI real. Mais em [docs/ui-preview.md](docs/ui-preview.md).
 
+No painel, **Filtros e ordenação → Hype mínimo** mostra só os lançamentos acima do limiar
+escolhido (`20+`, `40+`, `60+` ou `80+`); itens sem Hype Score ficam de fora quando há um
+mínimo ativo. Para abrir já filtrado, use `?minhype=60` na URL (os valores válidos são
+`20`, `40`, `60` e `80`).
+
 ## App desktop
 
 Janela compacta sempre no topo, bandeja, notificações, atalho global `Ctrl+Shift+R`, skins e

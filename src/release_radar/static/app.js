@@ -34,6 +34,8 @@ const hypeSignalLabels = {
     pedigree: "Pedigree",
 };
 export const DEFAULT_SORT = "soon";
+/** Niveis do filtro de relevancia; espelham as faixas de hype_badge() no backend. */
+export const HYPE_THRESHOLDS = [0, 20, 40, 60, 80];
 const placeholderWindow = /^(desconhecid[oa]|a definir|unknown)$/i;
 const isoDate = /^\d{4}-\d{2}-\d{2}$/;
 function isOneOf(value, options) {
@@ -220,12 +222,21 @@ export function buildItemIcs(item, day, now = new Date()) {
     lines.push("BEGIN:VALARM", "ACTION:DISPLAY", `DESCRIPTION:${icsText(`Amanhã estreia ${item.title}`)}`, "TRIGGER:-P1D", "END:VALARM", "END:VEVENT", "END:VCALENDAR");
     return lines.map(foldIcsLine).join("\r\n") + "\r\n";
 }
+export function minHypeFromQuery(search) {
+    const raw = new URLSearchParams(search).get("minhype");
+    if (raw === null)
+        return 0;
+    const value = Number(raw);
+    return HYPE_THRESHOLDS.includes(value) ? value : 0;
+}
 export function filterItems(items, filters) {
     const query = normalize(filters.query.trim());
+    const minHype = Number.isFinite(filters.minHype) ? filters.minHype : 0;
     return items.filter((item) => (filters.kind === "all" || item.kind === filters.kind) &&
         (filters.category === "all" || item.category === filters.category) &&
         (filters.availability === "all" ||
             resolveAvailability(item.availability) === filters.availability) &&
+        (minHype <= 0 || (hypeOf(item) ?? -1) >= minHype) &&
         normalize(`${item.title} ${item.channel ?? ""} ${categoryLabel(item.category)}`).includes(query));
 }
 export function countLabel(visibleCount, totalCount, state) {
@@ -531,7 +542,9 @@ export function createApp(doc, options = {}) {
     const search = queryRequired(doc, "#search");
     const categorySelect = queryRequired(doc, "#category");
     const availabilitySelect = queryRequired(doc, "#availability");
+    const minHypeSelect = queryRequired(doc, "#min-hype");
     const sortSelect = queryRequired(doc, "#sort");
+    minHypeSelect.value = String(minHypeFromQuery(doc.location?.search ?? ""));
     const resetButton = queryRequired(doc, "#reset-filters");
     const tabs = Array.from(doc.querySelectorAll(".tab"));
     // Opcionais: a agenda e o status so existem no painel completo.
@@ -562,6 +575,7 @@ export function createApp(doc, options = {}) {
             kind: selectedKind,
             category: categorySelect.value,
             availability: availabilitySelect.value,
+            minHype: Number(minHypeSelect.value) || 0,
             query: search.value,
         };
     }
@@ -654,6 +668,7 @@ export function createApp(doc, options = {}) {
         selectedKind = "all";
         categorySelect.value = "all";
         availabilitySelect.value = "all";
+        minHypeSelect.value = "0";
         sortSelect.value = DEFAULT_SORT;
         search.value = "";
         render();
@@ -677,6 +692,7 @@ export function createApp(doc, options = {}) {
     });
     categorySelect.addEventListener("change", render);
     availabilitySelect.addEventListener("change", render);
+    minHypeSelect.addEventListener("change", render);
     sortSelect.addEventListener("change", render);
     resetButton.addEventListener("click", resetFilters);
     refresh.addEventListener("click", loadItems);
