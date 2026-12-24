@@ -49,31 +49,45 @@ class TelegramPublisher:
         text = format_message(candidate, analysis)
         caption = format_caption(candidate, analysis)
         try:
-            if candidate.thumbnail:
-                await bot.send_photo(
-                    chat_id=self.chat_id,
-                    photo=candidate.thumbnail,
-                    caption=caption,
-                    parse_mode="HTML",
-                )
-                await bot.send_message(
-                    chat_id=self.chat_id,
-                    text=text,
-                    parse_mode="HTML",
-                    disable_web_page_preview=True,
-                )
-            else:
-                await bot.send_message(
-                    chat_id=self.chat_id,
-                    text=text,
-                    parse_mode="HTML",
-                    disable_web_page_preview=False,
-                )
+            has_cover = bool(candidate.thumbnail) and await self._send_cover(
+                bot, candidate, caption
+            )
+            await bot.send_message(
+                chat_id=self.chat_id,
+                text=text,
+                parse_mode="HTML",
+                # Sem a foto, a previa do link e a unica imagem do anuncio.
+                disable_web_page_preview=has_cover,
+            )
             return True
         except Exception as exc:
             logger.exception("Failed to publish %s", candidate.external_id)
             self.last_error = f"{type(exc).__name__}: {exc}"[:300]
             return False
+
+    async def _send_cover(self, bot: Bot, candidate: ReleaseCandidate, caption: str) -> bool:
+        """False quando o Telegram recusa a capa; os outros erros seguem para a fila.
+
+        A recusa (link morto, WebP, imagem grande demais) e definitiva: reenviar a mesma
+        capa falhava nas 5 tentativas e o lancamento virava `failed` sem nunca ser anunciado.
+        """
+        from telegram.error import BadRequest
+
+        try:
+            await bot.send_photo(
+                chat_id=self.chat_id,
+                photo=candidate.thumbnail or "",
+                caption=caption,
+                parse_mode="HTML",
+            )
+        except BadRequest as exc:
+            logger.warning(
+                "Telegram refused the cover of %s (%s); posting without it",
+                candidate.external_id,
+                exc,
+            )
+            return False
+        return True
 
 
 def format_caption(candidate: ReleaseCandidate, analysis: ReleaseAnalysis) -> str:
