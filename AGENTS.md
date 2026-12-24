@@ -10,7 +10,8 @@ Release radar bot for upcoming releases (movies, series, games, anime): it colle
 ## Commands
 - Setup: `uv sync --locked` and `cp .env.example .env`
 - Lint and types: `uv run ruff check . && uv run ruff format --check . && uv run mypy`
-- Tests: `uv run pytest -q` (browser tests: `uv sync --locked --group browser` plus Chromium)
+- Tests: `uv run pytest -q` (browser tests: `uv sync --locked --group browser` plus Chromium). Without `RELEASE_RADAR_TEST_DSN` or `pgserver` the database tests are skipped, so do not read a green run as full coverage
+- Demo with fake data, no `.env`: `uv run --with pgserver python desktop/scripts/local_api.py` (panel on `127.0.0.1:8765`)
 - Build: `uv build`
 - Frontend (after editing the `.ts`): `cd frontend && npm ci && npm run check`, then commit `app.js`
 - Desktop: `cd desktop && bun install --frozen-lockfile && bun run lint && bun test && bun run build`
@@ -23,6 +24,7 @@ Release radar bot for upcoming releases (movies, series, games, anime): it colle
 - `frontend/`: web panel source (TypeScript, vitest)
 - `desktop/`: Tauri widget (React, Bun, Rust)
 - `docs/FONTES.md`: how to add a new source
+- `docs/ui-preview.md`: every screenshot and the command that regenerates it. Update them in the PR that changes the UI
 - `.github/workflows/`: `build.yml`, `desktop.yml`, `docker.yml`, `validate.yml`, `security.yml`, `sast.yml`
 
 ## Conventions

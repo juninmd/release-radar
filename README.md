@@ -18,7 +18,7 @@ widget de desktop.
 ![Tauri](https://img.shields.io/badge/desktop-Tauri%20v2-FFC131?logo=tauri&logoColor=white)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-<img src="docs/previews/desktop.png" alt="Painel web do Release Radar" width="860">
+<img src="docs/previews/home.png" alt="Painel web do Release Radar com filtros, Hype Score e cards das próximas estreias" width="860">
 
 </div>
 
@@ -226,13 +226,26 @@ verdade. As principais:
 
 <table>
   <tr>
-    <td><img src="docs/previews/mobile.png" alt="Painel no celular" width="260"></td>
-    <td><img src="desktop/docs/previews/widget.png" alt="Widget desktop" width="260"></td>
+    <td width="62%"><img src="docs/previews/agenda.png" alt="Agenda do painel com as estreias agrupadas por mês" width="100%"></td>
+    <td><img src="docs/previews/hype.png" alt="Card aberto com os quatro sinais do Hype Score" width="100%"></td>
   </tr>
-  <tr><td align="center">Painel (celular)</td><td align="center">Widget desktop</td></tr>
+  <tr>
+    <td align="center"><b>Agenda</b>: estreias por mês, com "+ Calendário" e feed <code>.ics</code></td>
+    <td align="center"><b>Hype Score</b>: o porquê da nota, sinal por sinal</td>
+  </tr>
+  <tr>
+    <td align="center"><img src="desktop/docs/previews/widget.png" alt="Widget de desktop com a lista de lançamentos" width="300"></td>
+    <td align="center"><img src="docs/previews/mobile-home.png" alt="Painel no celular, com um card por linha" width="260"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Widget de desktop</b>: sempre no topo</td>
+    <td align="center"><b>Celular</b>: o mesmo painel em uma coluna</td>
+  </tr>
 </table>
 
-Capturas com dados fictícios, geradas pela UI real. Mais em [docs/ui-preview.md](docs/ui-preview.md).
+Interface real de 24/12/2026 com dados de demonstração: títulos, datas e notas foram inventados.
+O widget foi capturado no navegador, pelo Vite. Estados de carregamento, vazio e erro, e como
+refazer as capturas: [docs/ui-preview.md](docs/ui-preview.md).
 
 No painel, **Filtros e ordenação → Hype mínimo** mostra só os lançamentos acima do limiar
 escolhido (`20+`, `40+`, `60+` ou `80+`); itens sem Hype Score ficam de fora quando há um
@@ -378,24 +391,6 @@ docs/                capturas e proposta de fontes
 O fluxo de uma rodada é `discover → reserve → enrich → gate barato → transcrição → LLM →
 release gate → Telegram/banco`. `run_sync` é a porta de entrada usada pela CLI, pela API e
 pelo job do painel.
-
-## Imagens
-
-> [!NOTE]
-> **Mockups ilustrativos.** As telas abaixo foram geradas em HTML com dados fictícios (Playwright) e não são capturas de uma instalação real.
-
-<p align="center">
-  <img src="docs/readme/upcoming.png" alt="Próximos lançamentos — mockup ilustrativo com dados fictícios" width="100%">
-  <br>
-  <sub>Próximos lançamentos — dados fictícios.</sub>
-</p>
-
-<p align="center">
-  <img src="docs/readme/alert.png" alt="Alerta no Telegram — mockup ilustrativo com dados fictícios" width="100%">
-  <br>
-  <sub>Alerta no Telegram — dados fictícios.</sub>
-</p>
-
 
 ## Limitações
 
