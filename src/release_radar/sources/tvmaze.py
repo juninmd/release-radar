@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -13,6 +14,8 @@ from .text import strip_html
 logger = logging.getLogger(__name__)
 
 SCHEDULE_URL = "https://api.tvmaze.com/schedule/web"
+# Poucas conexoes por cortesia com a API publica; ainda assim 14 dias viram 4 idas e voltas.
+_MAX_PARALLEL_DAYS = 4
 # Programas de auditorio, noticias e esporte nao sao "estreia" de serie.
 _SHOW_TYPES = frozenset({"Scripted", "Animation", "Documentary"})
 
@@ -29,9 +32,8 @@ def fetch_tvmaze(
     """
     start = (today or datetime.now(UTC)).date()
     premieres: dict[int, tuple[int, ReleaseCandidate]] = {}
-    for offset in range(1, days_ahead + 1):
-        day = (start + timedelta(days=offset)).isoformat()
-        episodes = _schedule(client, day)
+    days = [(start + timedelta(days=offset)).isoformat() for offset in range(1, days_ahead + 1)]
+    for episodes in _schedules(client, days):
         for episode in episodes:
             built = _to_candidate(episode)
             if built is not None:
@@ -39,6 +41,33 @@ def fetch_tvmaze(
                 premieres.setdefault(show_id, (weight, candidate))
     ranked = sorted(premieres.values(), key=lambda item: item[0], reverse=True)
     return [candidate for _, candidate in ranked[:limit]]
+
+
+def _schedules(client: httpx.Client, days: list[str]) -> list[list[dict[str, Any]]]:
+    """Agenda de cada dia, na ordem dos dias (o primeiro dia de uma serie vence).
+
+    Um dia que falha fica de fora. Um lote inteiro falhando e a API fora do ar: para ali, porque
+    cada dia ainda gastaria todas as tentativas. Sem nenhum dia lido, a fonte inteira falhou.
+    """
+    collected: list[list[dict[str, Any]]] = []
+    last_error: Exception | None = None
+    with ThreadPoolExecutor(max_workers=_MAX_PARALLEL_DAYS) as pool:
+        for first in range(0, len(days), _MAX_PARALLEL_DAYS):
+            batch = days[first : first + _MAX_PARALLEL_DAYS]
+            futures = [(day, pool.submit(_schedule, client, day)) for day in batch]
+            failed = 0
+            for day, future in futures:
+                try:
+                    collected.append(future.result())
+                except Exception as exc:
+                    logger.warning("TVmaze schedule failed for %s: %s", day, exc)
+                    last_error = exc
+                    failed += 1
+            if failed == len(batch) > 1:
+                break
+    if last_error is not None and not collected:
+        raise last_error
+    return collected
 
 
 def _schedule(client: httpx.Client, day: str) -> list[dict[str, Any]]:
