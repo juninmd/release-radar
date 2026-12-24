@@ -3,11 +3,13 @@ import {
   buildItemIcs,
   calendarUid,
   createApp,
+  filterItems,
   foldIcsLine,
   groupAgenda,
   hypeSignalRows,
   makeCard,
   makeSkeletons,
+  minHypeFromQuery,
   renderOps,
   runSummary,
   sortItems,
@@ -67,6 +69,32 @@ describe("hype", () => {
     expect(sortItems(items, "hype").map((i) => i.id)).toEqual(["a", "b", "d", "c"]);
   });
 
+  it("filters by minimum hype and drops items without a score", () => {
+    const base = {
+      kind: "all" as const,
+      category: "all",
+      availability: "all",
+      query: "",
+    };
+    expect(filterItems(items, { ...base, minHype: 0 }).map((i) => i.id)).toEqual([
+      "a",
+      "b",
+      "c",
+      "d",
+    ]);
+    expect(filterItems(items, { ...base, minHype: 60 }).map((i) => i.id)).toEqual(["a", "b"]);
+    expect(filterItems(items, { ...base, minHype: 80 }).map((i) => i.id)).toEqual(["a"]);
+    expect(filterItems(items, { ...base, minHype: 1 }).map((i) => i.id)).toEqual(["a", "b", "d"]);
+  });
+
+  it("reads a valid minimum hype from the URL and ignores invalid values", () => {
+    expect(minHypeFromQuery("?minhype=60")).toBe(60);
+    expect(minHypeFromQuery("?minhype=80")).toBe(80);
+    expect(minHypeFromQuery("?minhype=55")).toBe(0);
+    expect(minHypeFromQuery("?minhype=abc")).toBe(0);
+    expect(minHypeFromQuery("")).toBe(0);
+  });
+
   it("shows the badge and the four signals", () => {
     const card = makeCard(items[0]!, document);
     expect(card.querySelector(".hype")?.textContent).toBe("🔥 87");
@@ -118,6 +146,7 @@ describe("loading and status states", () => {
       <p id="result-count"></p>
       <input id="search" /><select id="category"><option value="all">x</option></select>
       <select id="availability"><option value="all">x</option></select>
+      <select id="min-hype"><option value="0">0</option></select>
       <select id="sort"><option value="soon">x</option></select>
       <button id="reset-filters"></button><span id="updated-at"></span><button id="refresh"></button>
       <div id="status"><p id="status-text"></p><button id="retry"></button></div>
@@ -192,6 +221,7 @@ describe("agenda", () => {
       <p id="result-count"></p>
       <input id="search" /><select id="category"><option value="all">x</option></select>
       <select id="availability"><option value="all">x</option></select>
+      <select id="min-hype"><option value="0">0</option></select>
       <select id="sort"><option value="soon">x</option></select>
       <button id="reset-filters"></button><span id="updated-at"></span><button id="refresh"></button>
       <div id="status"><p id="status-text"></p><button id="retry"></button></div>

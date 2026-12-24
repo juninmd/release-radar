@@ -35,6 +35,7 @@ ITEMS = [
         "platforms": ["Cinema"],
         "why_it_matters": "Uma aventura de ficção científica para acompanhar.",
         "thumbnail": "https://preview.example/orion",
+        "hype": 87,
     },
     {
         "id": "article",
@@ -48,6 +49,7 @@ ITEMS = [
         "release_window": "Setembro de 2026",
         "availability": "released",
         "thumbnail": "https://preview.example/mare",
+        "hype": 35,
     },
     {
         "id": "game",
@@ -61,6 +63,7 @@ ITEMS = [
         "release_window": "Dezembro de 2026",
         "availability": "upcoming",
         "thumbnail": "https://preview.example/cidade",
+        "hype": 72,
     },
     {
         "id": "anime",
@@ -136,6 +139,14 @@ def load(page, app_url: str, items: list[dict] = ITEMS) -> None:
 
 def test_link_and_category_filters_search_and_empty_results(page, app_url: str) -> None:
     load(page, app_url)
+    page.get_by_label("Hype mínimo").select_option("60")
+    expect(page.locator(".card")).to_have_count(2)
+    expect(page.get_by_role("heading", name="Fronteira de Órion")).to_be_visible()
+    expect(page.get_by_role("heading", name="A Última Cidade")).to_be_visible()
+    page.get_by_label("Hype mínimo").select_option("80")
+    expect(page.locator(".card")).to_have_count(1)
+    page.get_by_label("Hype mínimo").select_option("0")
+    expect(page.locator(".card")).to_have_count(4)
     page.get_by_role("button", name="YouTube").click()
     expect(page.locator(".card")).to_have_count(1)
     expect(page.get_by_role("heading", name="Fronteira de Órion")).to_be_visible()
@@ -179,6 +190,14 @@ def test_desktop_mobile_and_keyboard_navigation(page, app_url: str, tmp_path: Pa
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     expect(page.get_by_role("searchbox")).to_be_visible()
     page.screenshot(path=str(screenshots / "mobile.png"), full_page=True)
+
+
+def test_min_hype_query_preselects_filter(page, app_url: str) -> None:
+    page.route("**/api/releases", lambda route: route.fulfill(json={"items": ITEMS}))
+    page.goto(f"{app_url}/?minhype=60")
+    expect(page.get_by_label("Hype mínimo")).to_have_value("60")
+    expect(page.locator(".card")).to_have_count(2)
+    expect(page.locator("#result-count")).to_have_text("2 de 4 links")
 
 
 def test_loading_empty_and_api_failure_states(page, app_url: str, tmp_path: Path) -> None:

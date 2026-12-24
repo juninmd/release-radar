@@ -55,6 +55,13 @@ function setupDOM(): Document {
       <option value="released">Já disponível</option>
       <option value="unconfirmed">A confirmar</option>
     </select>
+    <select id="min-hype">
+      <option value="0">Qualquer</option>
+      <option value="20">20+ · Morno</option>
+      <option value="40">40+ · Médio</option>
+      <option value="60">60+ · Alto</option>
+      <option value="80">80+ · Máximo</option>
+    </select>
     <select id="sort">
       <option value="recent">Mais recentes</option>
       <option value="soon">Estreia mais próxima</option>
@@ -156,6 +163,9 @@ describe("App frontend", () => {
     const searchInput = doc.querySelector<HTMLInputElement>("#search")!;
     searchInput.value = "Alpha";
     searchInput.dispatchEvent(new Event("input"));
+    const minHype = doc.querySelector<HTMLSelectElement>("#min-hype")!;
+    minHype.value = "60";
+    minHype.dispatchEvent(new Event("change"));
 
     // Reset filters before debounce finishes
     const resetButton = doc.querySelector<HTMLButtonElement>("#reset-filters")!;
@@ -164,6 +174,7 @@ describe("App frontend", () => {
     const resultCount = doc.querySelector<HTMLElement>("#result-count")!;
     expect(doc.activeElement).toBe(resultCount);
     expect(searchInput.value).toBe("");
+    expect(minHype.value).toBe("0");
 
     // Advance timers to ensure cancelled debounce timer does not overwrite search reset
     vi.advanceTimersByTime(300);
