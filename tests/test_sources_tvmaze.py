@@ -1,8 +1,11 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+import threading
+import time
+from datetime import UTC, datetime, timedelta
 
 import httpx
+import pytest
 
 from release_radar.analyzer import fallback_analysis, source_release_date
 from release_radar.sources.tvmaze import fetch_tvmaze
@@ -102,3 +105,61 @@ def test_catalog_fallback_marks_premiere_as_upcoming() -> None:
     assert analysis.is_release_signal
     assert analysis.release_status == "upcoming"
     assert analysis.release_date == "2026-10-25"
+
+
+def test_failed_day_does_not_discard_the_others() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        day = request.url.params["date"]
+        if day == "2026-10-26":
+            return httpx.Response(404)
+        return httpx.Response(200, json=[episode(int(day[-2:]), f"Serie {day}", day)])
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        found = fetch_tvmaze(client, limit=10, days_ahead=3, today=TODAY)
+
+    assert [item.external_id for item in found] == ["tvmaze:25", "tvmaze:27"]
+
+
+def test_source_fails_when_every_day_fails() -> None:
+    transport = httpx.MockTransport(lambda request: httpx.Response(404))
+    with httpx.Client(transport=transport) as client, pytest.raises(httpx.HTTPStatusError):
+        fetch_tvmaze(client, limit=10, days_ahead=3, today=TODAY)
+
+
+def test_an_outage_stops_after_the_first_batch() -> None:
+    asked: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.params["date"])
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(handler)
+    with httpx.Client(transport=transport) as client, pytest.raises(httpx.HTTPStatusError):
+        fetch_tvmaze(client, limit=10, days_ahead=14, today=TODAY)
+
+    assert len(asked) == 4
+
+
+def test_days_run_in_parallel_but_the_first_day_of_a_show_wins() -> None:
+    lock = threading.Lock()
+    running = peak = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal running, peak
+        day = request.url.params["date"]
+        with lock:
+            running += 1
+            peak = max(peak, running)
+        # O primeiro dia e o mais lento: chega depois, mas continua valendo.
+        time.sleep(0.1 if day == "2026-10-25" else 0.02)
+        with lock:
+            running -= 1
+        return httpx.Response(200, json=[episode(1, "Serie", day)])
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        found = fetch_tvmaze(client, limit=10, days_ahead=8, today=TODAY)
+
+    assert [source_release_date(item) for item in found] == [
+        (TODAY + timedelta(days=1)).date().isoformat()
+    ]
+    assert 1 < peak <= 4
