@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+import asyncio
 import html
 import re
+from unittest.mock import AsyncMock
+
+import pytest
+from telegram.error import BadRequest, NetworkError
 
 from release_radar.models import HypeSignals, ReleaseAnalysis, ReleaseCandidate
-from release_radar.telegram_bot import format_caption, format_message
+from release_radar.telegram_bot import TelegramPublisher, format_caption, format_message
 
 
 def test_format_message_contains_analysis_blocks() -> None:
@@ -150,3 +155,68 @@ def test_video_message_names_what_kind_of_video_it_is() -> None:
     assert "Tipo: Teaser" in format_caption(candidate, analysis)
     unknown = ReleaseAnalysis(**{**analysis.__dict__, "content_type": "unknown"})
     assert "Tipo:" not in format_message(candidate, unknown)
+
+
+def _publisher(photo_error: Exception | None) -> tuple[TelegramPublisher, AsyncMock]:
+    bot = AsyncMock()
+    bot.send_photo.side_effect = photo_error
+    publisher = TelegramPublisher("123:token", "42")
+    publisher._bot = bot
+    return publisher, bot
+
+
+def _publish(publisher: TelegramPublisher) -> bool:
+    candidate = ReleaseCandidate(
+        external_id="rss:1",
+        title="Filme",
+        url="https://example.test/post",
+        channel="Revista",
+        category="movies",
+        duration=0,
+        upload_date=None,
+        thumbnail="https://example.test/capa.webp",
+        source="rss",
+    )
+    analysis = ReleaseAnalysis(
+        is_release_signal=True,
+        category="movies",
+        title="Filme",
+        original_title="Filme",
+        release_window="2027",
+        platforms=[],
+        genres=[],
+        synopsis="Sinopse",
+        trailer_reading="",
+        transcript_summary="",
+        why_it_matters="Importa",
+        audience="Publico",
+        confidence=0.8,
+    )
+    return asyncio.run(publisher.publish(candidate, analysis))
+
+
+def test_rejected_cover_still_publishes_the_announcement() -> None:
+    publisher, bot = _publisher(BadRequest("Wrong type of the web page content"))
+
+    assert _publish(publisher) is True
+    assert publisher.last_error == ""
+    bot.send_message.assert_awaited_once()
+    # Sem a foto, a previa do link precisa aparecer.
+    assert bot.send_message.await_args.kwargs["disable_web_page_preview"] is False
+
+
+def test_accepted_cover_keeps_photo_and_text_without_preview() -> None:
+    publisher, bot = _publisher(None)
+
+    assert _publish(publisher) is True
+    bot.send_photo.assert_awaited_once()
+    assert bot.send_message.await_args.kwargs["disable_web_page_preview"] is True
+
+
+@pytest.mark.parametrize("error", [NetworkError("offline"), RuntimeError("boom")])
+def test_other_cover_errors_still_go_to_the_delivery_queue(error: Exception) -> None:
+    publisher, bot = _publisher(error)
+
+    assert _publish(publisher) is False
+    assert str(error) in publisher.last_error
+    bot.send_message.assert_not_awaited()

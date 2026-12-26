@@ -156,9 +156,10 @@ alertar, inclusive com `--json` (o JSON é impresso antes de sair):
 ### Publicar no Telegram
 
 Preencha `TELEGRAM_BOT_TOKEN` e `TELEGRAM_CHAT_ID`. A publicação usa foto de capa quando
-a fonte oferece miniatura e envia o texto com o Hype Score.
+a fonte oferece miniatura e envia o texto com o Hype Score. Se o Telegram recusar a capa
+(link morto, formato ou tamanho), o anúncio sai só com o texto e a prévia do link.
 
-Um anúncio aprovado que não chega ao Telegram (429, rede, capa recusada ou Telegram não
+Um anúncio aprovado que não chega ao Telegram (429, rede ou Telegram não
 configurado) entra na **fila de entrega** (`status = pending_delivery`) em vez de se perder.
 Cada rodada começa reenviando a fila; depois de 5 tentativas reais o item vira `failed`, e
 se a estreia chegar antes da entrega ele sai da fila. Sem `TELEGRAM_BOT_TOKEN` e
